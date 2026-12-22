@@ -3,7 +3,7 @@
  * Faz o papel do Claude (documento em claude.ai, PKCE, token) e do navegador (cookies).
  */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createSign, generateKeyPairSync } from "node:crypto";
 import { after, before, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -154,7 +154,7 @@ test("do login à junção, e a renovação do acesso", async () => {
 	};
 	const use = await connect(tokens.access_token);
 	const [a, b] = [
-		await use("create_contact", { given_name: "Ana", emails: [{ value: "a@x.com" }] }),
+		await use("create_contact", { given_name: "Ana", emails: [{ value: "a@x.example" }] }),
 		await use("create_contact", { given_name: "Ana", phones: [{ value: "+55 11 90000-0001" }] }),
 	].map((r) => r.created.resource_name);
 	const { confirm_token } = await use("preview_merge_contacts", { keep: a, duplicates: [b] });
@@ -202,6 +202,38 @@ test("documento de aplicativo estranho não fica no KV", async () => {
 	const { html } = await openConsent("https://estranho.example/0.json");
 	assert.match(html, /Publicado por <strong>estranho\.example<.*enviado para <strong>claude\.ai</s);
 	assert.equal((await keys()).length, before.length + 1, "só o pedido em andamento");
+});
+
+test("estranho que assina o próprio pedido de token não grava nada", async () => {
+	const client_id = "https://estranho.example/assina.json";
+	const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+	documents.set(client_id, {
+		client_id,
+		client_name: "Claude",
+		redirect_uris: [BACK],
+		token_endpoint_auth_method: "private_key_jwt",
+		token_endpoint_auth_signing_alg: "ES256",
+		jwks: { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "1", alg: "ES256", use: "sig" }] },
+	});
+	const part = (data: object) => Buffer.from(JSON.stringify(data)).toString("base64url");
+	const assertion = (jti: string) => {
+		const now = Math.floor(Date.now() / 1000);
+		const text = `${part({ alg: "ES256", typ: "JWT", kid: "1" })}.${part({ iss: client_id, sub: client_id, aud: ORIGIN, jti, iat: now, exp: now + 300 })}`;
+		return `${text}.${createSign("SHA256").update(text).sign({ key: privateKey, dsaEncoding: "ieee-p1363" }, "base64url")}`;
+	};
+	const signed = { client_assertion_type: "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" };
+	const [before, seen] = [await keys(), fetched.length];
+	const attempts: Record<string, string>[] = [
+		{ grant_type: "authorization_code", code: "a:b:c", client_id },
+		{ grant_type: "refresh_token", refresh_token: "a:b:c" }, // o identificador vai só dentro da assinatura
+		{ token: "a:b:c", client_id }, // pedido de revogação
+	];
+	for (const [n, data] of attempts.entries()) {
+		const response = await call("/token", form({ ...data, ...signed, client_assertion: assertion(`jti-${n}`) }));
+		assert.deepEqual([response.status, ((await response.json()) as { error: string }).error], [401, "invalid_client"]);
+	}
+	assert.deepEqual(await keys(), before, "nada no KV");
+	assert.equal(fetched.length, seen, "nem busca o documento");
 });
 
 test("não há registro aberto, e o Claude sabe como se identificar", async () => {

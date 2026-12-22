@@ -122,7 +122,8 @@ Depois acrescente o endereço novo, com `/callback`, ao mesmo cliente do Google.
 | Acesso bloqueado pelo administrador | A conta é de uma empresa que restringe aplicativos. Quem administra o Google Workspace precisa liberar. |
 | Este aplicativo não pode usar o conector | O pedido não veio do Claude. Conecte pelas configurações do Claude, não por um link que você recebeu. |
 | Muitas tentativas de conexão hoje | O teto diário de logins foi atingido. Tente depois das 21h de Brasília. |
-| `CONNECTOR_SECRET` ainda é o valor de exemplo, ou é curto | Rode `npm run setup` e envie os segredos de novo. |
+| `CONNECTOR_SECRET` ainda é o valor de exemplo, ou é curto | Rode `npm run setup` e envie os segredos de novo. As cópias de desfazer feitas com o segredo antigo deixam de abrir. |
+| Conector atualizado pela metade | Falta o `wrangler.jsonc` novo. Veja Atualizar, abaixo. |
 | Parou depois de uma semana | O app do Google está em teste. Reconecte, ou publique o app no passo 2.5. |
 | Erro 1102 ao procurar duplicados | Limite do plano grátis da Cloudflare. Veja os limites no README. |
 
@@ -130,6 +131,23 @@ Para ver os logs na hora: `npx wrangler tail`.
 
 ## Atualizar
 
-Troque os arquivos de `src/` e rode `npm install && npm test && npx wrangler deploy`. Os segredos e o KV continuam os mesmos.
+1. Copie o `id` do KV que está no teu `wrangler.jsonc`.
+2. Troque **todos** os arquivos do projeto pelos novos, não só o `src/`. O `.dev.vars` não vem no pacote e fica como está.
+3. No `wrangler.jsonc` novo, ponha o `id`:
 
-**Da 1.1 para a 1.2:** o `wrangler.jsonc` ganhou as partes `durable_objects` e `migrations`. Use o arquivo novo e ponha nele o `id` do KV que está no teu. Quem já está conectado continua conectado.
+   ```jsonc
+   "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "O-TEU-ID" }],
+   ```
+
+   Se você publicou com outro nome, troque também o `name`.
+4. Rode:
+
+   ```bash
+   npm install
+   npm test
+   npx wrangler deploy
+   ```
+
+Os segredos e o KV continuam os mesmos, e quem está conectado continua conectado. Sem o `id`, o deploy pode criar um KV vazio: todos precisariam conectar de novo, e as cópias de desfazer ficariam no antigo.
+
+**Da 1.1 para a 1.2:** o `wrangler.jsonc` ganhou as partes `durable_objects` e `migrations`. Com o arquivo antigo, ninguém novo consegue conectar. Quem conectou na 1.1 e passar mais de 45 dias sem usar pode precisar conectar de novo. Depois de atualizar, faça uma conexão nova para conferir.

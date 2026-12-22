@@ -79,6 +79,16 @@ export class Backups {
 		return change;
 	}
 
+	/** Anota que o desfazer começou. Se ele cair no meio, a repetição sabe que precisa procurar quem já voltou. */
+	async start(change: Change): Promise<void> {
+		try {
+			await this.update(change);
+		} catch (err) {
+			console.error("backup failed:", messageOf(err));
+			throw new UserError("Não consegui anotar o começo do desfazer, então não desfiz nada. Tente de novo daqui a pouco.");
+		}
+	}
+
 	async update(change: Change): Promise<void> {
 		const { key, prefix } = await this.#ready;
 		const name = prefix + change.id;
@@ -88,9 +98,10 @@ export class Backups {
 		const sealed = await crypto.subtle.encrypt(params, key, encode(JSON.stringify(change)));
 		// O prazo conta da mudança, não da última gravação.
 		const seconds = Math.ceil((change.at - Date.now()) / 1000) + KEEP_DAYS * 86_400;
-		await this.#storage.put(name, `${toBase64(iv)}.${toBase64(new Uint8Array(sealed))}`, {
-			expirationTtl: Math.max(60, seconds),
-		});
+		const value = `${toBase64(iv)}.${toBase64(new Uint8Array(sealed))}`;
+		const put = () => this.#storage.put(name, value, { expirationTtl: Math.max(60, seconds) });
+		// O KV aceita uma gravação por segundo na mesma chave: se recusou, espera e tenta mais uma vez.
+		await put().catch(() => new Promise((done) => setTimeout(done, 1100)).then(put));
 	}
 
 	async #open(name: string): Promise<Change | undefined> {

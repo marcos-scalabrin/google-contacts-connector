@@ -18,12 +18,12 @@ test("publica as ferramentas com marcas honestas de risco", async () => {
 
 test("busca nos salvos e nos não salvos, e insiste quando o cache está frio", async () => {
 	const { google, call } = await setup();
-	google.add({ names: [{ givenName: "Maria", familyName: "Lima" }], emailAddresses: [{ value: "maria@acme.com" }] });
-	google.others.push({ resourceName: "otherContacts/c9", emailAddresses: [{ value: "maria@outra.com" }] });
+	google.add({ names: [{ givenName: "Maria", familyName: "Lima" }], emailAddresses: [{ value: "maria@acme.example" }] });
+	google.others.push({ resourceName: "otherContacts/c9", emailAddresses: [{ value: "maria@outra.example" }] });
 	google.searchIsCold = true;
 	const found = await call("search_contacts", { query: "maria" });
 	assert.equal(found.contacts[0].name, "Maria Lima");
-	assert.equal(found.other_contacts[0].emails[0], "maria@outra.com");
+	assert.equal(found.other_contacts[0].emails[0], "maria@outra.example");
 	assert.equal(found.account, "conta-1@example.com");
 });
 

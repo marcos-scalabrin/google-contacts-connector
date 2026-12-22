@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { JPEG, inGroup } from "./fake-google.ts";
+import { type TestContext, test } from "node:test";
+import { type FakeGoogle, JPEG, inGroup } from "./fake-google.ts";
 import { setup, values } from "./setup.ts";
 
 test("desfaz e refaz uma edição", async () => {
 	const { google, call, refuse } = await setup();
-	const name = google.add({ names: [{ givenName: "Ana" }], emailAddresses: [{ value: "a@x.com", type: "work" }] });
+	const name = google.add({ names: [{ givenName: "Ana" }], emailAddresses: [{ value: "a@x.example", type: "work" }] });
 	const before = structuredClone(google.contacts.get(name)!.fields);
-	const { change_id } = await call("update_contact", { resource_name: name, given_name: "Bia", add_emails: [{ value: "b@x.com" }] });
+	const { change_id } = await call("update_contact", { resource_name: name, given_name: "Bia", add_emails: [{ value: "b@x.example" }] });
 	const undone = await call("undo_change", { change_id });
 	assert.deepEqual(google.contacts.get(name)!.fields, before);
 	await refuse("undo_change", { change_id }, /já foi desfeita/);
 	await call("undo_change", { change_id: undone.redo_change_id });
-	assert.deepEqual(values(google, name, "emailAddresses"), ["a@x.com", "b@x.com"]);
+	assert.deepEqual(values(google, name, "emailAddresses"), ["a@x.example", "b@x.example"]);
 });
 
 test("não descarta uma mudança mais nova sem force", async () => {
@@ -100,7 +100,7 @@ test("a cópia acompanha o contato que mudou de endereço", async () => {
 	const { google, call } = await setup();
 	const name = google.add({ names: [{ givenName: "Ana" }] });
 	google.moves.set(name, "people/cnovo");
-	const { change_id } = await call("update_contact", { resource_name: name, add_emails: [{ value: "a@x.com" }] });
+	const { change_id } = await call("update_contact", { resource_name: name, add_emails: [{ value: "a@x.example" }] });
 	await call("undo_change", { change_id });
 	assert.deepEqual(values(google, "people/cnovo", "emailAddresses"), []);
 });
@@ -131,11 +131,11 @@ test("lista do mais novo para o mais antigo, só da própria conta", async (t) =
 
 test("a cópia fica cifrada, sem nome nem conta à vista, e vence em 30 dias", async () => {
 	const { google, storage, call } = await setup("conta-secreta");
-	const name = google.add({ names: [{ givenName: "Fulana" }], emailAddresses: [{ value: "fulana@x.com" }] });
+	const name = google.add({ names: [{ givenName: "Fulana" }], emailAddresses: [{ value: "fulana@x.example" }] });
 	const { change_id } = await call("update_contact", { resource_name: name, nickname: "Fu" });
 	const [[key, { value, ttl }]] = [...storage.data] as [[string, { value: string; ttl: number }]];
 	const seen = key + value + Buffer.from(value.split(".")[1]!, "base64").toString("latin1");
-	for (const secret of ["Fulana", "fulana@x.com", "conta-secreta", name]) assert.ok(!seen.includes(secret), secret);
+	for (const secret of ["Fulana", "fulana@x.example", "conta-secreta", name]) assert.ok(!seen.includes(secret), secret);
 	assert.equal(ttl, 30 * 86_400);
 	// Uma cópia adulterada não abre.
 	storage.data.set(key, { value: value.slice(0, -4) + (value.endsWith("AAAA") ? "BBBB" : "AAAA"), ttl });
@@ -216,6 +216,70 @@ test("se a resposta se perde depois de recriar, repetir não cria em dobro", asy
 	assert.equal(google.contacts.size, 1);
 });
 
+/** O Worker morre: durante o teste, a chamada não termina e nada mais dela roda, nem o tratamento de erro. */
+const dieAt = (
+	t: TestContext,
+	google: FakeGoogle,
+	call: (name: string, args: Record<string, unknown>) => Promise<unknown>,
+	when: (path: string) => boolean,
+) => {
+	let died!: () => void;
+	const death = new Promise<void>((done) => (died = done));
+	google.before = ({ path }) => {
+		if (!when(path)) return;
+		died();
+		return new Promise((_, end) => t.after(() => end(new Error("fim do teste"))));
+	};
+	return async (change_id: string) => {
+		call("undo_change", { change_id }).catch(() => {});
+		await death;
+		google.revive();
+	};
+};
+
+for (const [moment, when] of [
+	["entre recriar e limpar quem ficou", (path: string) => path.endsWith(":updateContact")],
+	["entre recriar um e outro", ((n) => (path: string) => path === "people:createContact" && ++n === 2)(0)],
+] as const) {
+	test(`o Worker cai ${moment}: repetir o desfazer não cria em dobro`, async (t) => {
+		const { google, call, merge } = await setup();
+		const [a, b, c] = ["Ana", "Bia", "Caio"].map((givenName, i) =>
+			google.add({ names: [{ givenName }], phoneNumbers: [{ value: `+55 11 90000-000${i}` }] }),
+		);
+		const { result } = await merge(a!, b!, c!);
+		await dieAt(t, google, call, when)(result.change_id);
+		await call("undo_change", { change_id: result.change_id });
+		const names = [...google.contacts.values()].map((p) => p.fields.names![0]!.givenName).sort();
+		assert.deepEqual(names, ["Ana", "Bia", "Caio"]);
+		assert.deepEqual(values(google, a!, "phoneNumbers"), ["+55 11 90000-0000"]);
+	});
+}
+
+test("sem conseguir anotar que começou, o desfazer não recria ninguém", async () => {
+	const { google, storage, call, refuse } = await setup();
+	const name = google.add({ names: [{ givenName: "Ana" }] });
+	const { confirm_token } = await call("preview_delete_contact", { resource_name: name });
+	const { change_id } = await call("delete_contact", { resource_name: name, confirm_token });
+	storage.broken = true;
+	await refuse("undo_change", { change_id }, /não desfiz nada/);
+	assert.equal(google.contacts.size, 0);
+});
+
+test("a cópia espera o segundo que o KV pede entre gravações da mesma chave", async () => {
+	const { google, storage, call } = await setup();
+	const name = google.add({ names: [{ givenName: "Ana" }] });
+	const { change_id } = await call("update_contact", { resource_name: name, nickname: "Um" });
+	const put = storage.put.bind(storage);
+	let refusals = 0;
+	storage.put = async (...args) => {
+		if (args[0].endsWith(change_id) && refusals++ === 0) throw new Error("KV PUT failed: 429 Too Many Requests");
+		return put(...args);
+	};
+	const { notes } = await call("undo_change", { change_id });
+	assert.equal(notes, undefined);
+	assert.ok((await call("show_change", { change_id })).undone);
+});
+
 /** O Google passa a recusar a criação de quem tem este nome. */
 const refuseToCreate = (google: { fetch: typeof fetch }, givenName: string) => {
 	const real = google.fetch;
@@ -238,7 +302,7 @@ test("se o Google recusa recriar um apagado, a cópia mostra tudo o que ele tinh
 	const { confirm_token } = await call("preview_delete_contact", { resource_name: name });
 	const { change_id } = await call("delete_contact", { resource_name: name, confirm_token });
 	refuseToCreate(google, "Ivo");
-	await refuse("undo_change", { change_id }, /campo recusado.*show_change/);
+	await refuse("undo_change", { change_id }, /campo recusado.*show_change.*Repetir não resolve/);
 	const { deleted, undone } = await call("show_change", { change_id });
 	assert.equal(undone, false);
 	assert.deepEqual(

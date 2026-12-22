@@ -10,6 +10,6 @@ if (current.length >= 32 && !current.startsWith("troque-por")) {
 	console.log(`${FILE} já tem um CONNECTOR_SECRET. Não mexi nele.`);
 } else {
 	const line = `CONNECTOR_SECRET=${randomBytes(32).toString("hex")}`;
-	writeFileSync(FILE, /^CONNECTOR_SECRET=/m.test(text) ? text.replace(/^CONNECTOR_SECRET=.*$/m, line) : `${text.trimEnd()}\n${line}\n`);
+	writeFileSync(FILE, /^CONNECTOR_SECRET=/m.test(text) ? text.replace(/^CONNECTOR_SECRET=.*$/m, line) : `${text.trimEnd()}\n${line}\n`, { mode: 0o600 });
 	console.log(`${FILE} pronto, com um CONNECTOR_SECRET sorteado. Preencha o resto.`);
 }

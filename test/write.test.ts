@@ -5,13 +5,13 @@ import { setup, values } from "./setup.ts";
 const ana = {
 	names: [{ givenName: "Ana", middleName: "Maria", familyName: "Souza", honorificPrefix: "Dra." }],
 	emailAddresses: [
-		{ value: "ana@antiga.com", type: "work" },
-		{ value: "ana@casa.com", type: "home", metadata: { sourcePrimary: true } },
+		{ value: "ana@antiga.example", type: "work" },
+		{ value: "ana@casa.example", type: "home", metadata: { sourcePrimary: true } },
 	],
 	phoneNumbers: [{ value: "(11) 90000-0001", type: "mobile" }],
 	organizations: [
 		{ name: "Velha", title: "Analista" },
-		{ name: "Atual", title: "Gerente", current: true, domain: "atual.com" },
+		{ name: "Atual", title: "Gerente", current: true, domain: "atual.example" },
 	],
 	biographies: [{ value: "Gosta de café", contentType: "TEXT_PLAIN" }],
 	userDefined: [{ key: "Time", value: "Azul" }],
@@ -24,7 +24,7 @@ test("cria um contato com todos os campos", async () => {
 		company: "Acme",
 		birthday: "--02-29",
 		notes: "Conheci na feira",
-		emails: [{ value: "bia@acme.com", type: "work" }],
+		emails: [{ value: "bia@acme.example", type: "work" }],
 		phones: [{ value: "+55 11 90000-0002" }],
 		addresses: [{ value: "Rua A, 1" }],
 		custom_fields: [{ key: "Time", value: "Verde" }],
@@ -52,17 +52,17 @@ test("edita só o que foi pedido e preserva o resto de cada campo", async () => 
 		family_name: "Lima",
 		job_title: "Diretora",
 		append_notes: "Mudou de cargo",
-		remove_emails: ["ANA@antiga.com"],
-		add_emails: [{ value: "ana@nova.com" }],
+		remove_emails: ["ANA@antiga.example"],
+		add_emails: [{ value: "ana@nova.example" }],
 	});
 	const { fields } = google.contacts.get(name)!;
 	assert.deepEqual(fields.names, [{ givenName: "Ana", middleName: "Maria", familyName: "Lima", honorificPrefix: "Dra." }]);
 	assert.deepEqual(fields.organizations, [
 		{ name: "Velha", title: "Analista" },
-		{ name: "Atual", title: "Diretora", current: true, domain: "atual.com" },
+		{ name: "Atual", title: "Diretora", current: true, domain: "atual.example" },
 	]);
 	assert.equal(fields.biographies![0]!.value, "Gosta de café\nMudou de cargo");
-	assert.deepEqual(values(google, name, "emailAddresses"), ["ana@casa.com", "ana@nova.com"]);
+	assert.deepEqual(values(google, name, "emailAddresses"), ["ana@casa.example", "ana@nova.example"]);
 	assert.equal(fields.emailAddresses![0]!.metadata!.sourcePrimary, true, "continua o e-mail principal");
 	const mask = google.writes()[0]!.query.get("updatePersonFields")!.split(",").sort();
 	assert.deepEqual(mask, ["biographies", "emailAddresses", "names", "organizations"]);
@@ -80,7 +80,7 @@ test("nome livre vira primeiro nome quando se acrescenta o sobrenome", async () 
 test("campo desconhecido no pedido é erro, não silêncio", async () => {
 	const { google, client } = await setup();
 	const name = google.add(ana);
-	const args = { resource_name: name, nickname: "X", email: "x@y.z" };
+	const args = { resource_name: name, nickname: "X", email: "x@y.example" };
 	const result = await client.callTool({ name: "update_contact", arguments: args }).catch(() => ({ isError: true }));
 	assert.ok(result.isError);
 	assert.equal(google.writes().length, 0);
@@ -98,7 +98,7 @@ test("acha o telefone mesmo escrito de outro jeito, e não repete o que já exis
 test("acrescentar o que já existe acerta a etiqueta; tirar um ramal não leva o outro", async () => {
 	const { google, call } = await setup();
 	const name = google.add({ ...ana, phoneNumbers: [{ value: "+55 11 3000-0000 ramal 12" }, { value: "+55 11 3000-0000 ramal 34" }] });
-	await call("update_contact", { resource_name: name, add_emails: [{ value: "ana@casa.com", type: "other" }], remove_phones: ["+55 11 3000-0000 ramal 12"] });
+	await call("update_contact", { resource_name: name, add_emails: [{ value: "ana@casa.example", type: "other" }], remove_phones: ["+55 11 3000-0000 ramal 12"] });
 	assert.equal(google.contacts.get(name)!.fields.emailAddresses![1]!.type, "other");
 	assert.deepEqual(values(google, name, "phoneNumbers"), ["+55 11 3000-0000 ramal 34"]);
 });
@@ -116,7 +116,7 @@ test("recusa edição que não faz sentido, sem gravar nada", async () => {
 	const { google, storage, refuse } = await setup();
 	const name = google.add(ana);
 	await refuse("update_contact", { resource_name: name }, /não diz o que mudar/);
-	await refuse("update_contact", { resource_name: name, remove_emails: ["x@y.z"], nickname: "Aninha" }, /não tem o e-mail/);
+	await refuse("update_contact", { resource_name: name, remove_emails: ["x@y.example"], nickname: "Aninha" }, /não tem o e-mail/);
 	await refuse("update_contact", { resource_name: name, notes: "a", append_notes: "b" }, /não os dois/);
 	await refuse("update_contact", { resource_name: name, notes: "a", clear: ["notes"] }, /ao mesmo tempo/);
 	assert.equal(google.writes().length, 0);

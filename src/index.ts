@@ -89,10 +89,23 @@ function setupProblem(env: Env): string | undefined {
 	return missing.length ? `Falta definir: ${missing.join(", ")}` : secretProblem(env.CONNECTOR_SECRET);
 }
 
+/**
+ * O Claude se apresenta sem assinatura. A biblioteca aceita também aplicativos que
+ * assinam o pedido, e anota cada assinatura no KV antes de conferir o resto: um
+ * estranho, sem login, gastaria assim as gravações do dia.
+ */
+async function signsItself(request: Request): Promise<boolean> {
+	if (request.method !== "POST" || !/^application\/x-www-form-urlencoded/i.test(request.headers.get("Content-Type")?.trim() ?? "")) return false;
+	// A mesma leitura que a biblioteca faz. O que não dá para ler, ela recusa.
+	const form = await request.clone().formData().catch(() => undefined);
+	return !!form && (form.has("client_assertion") || form.has("client_assertion_type"));
+}
+
 export default {
-	fetch(request, env, ctx) {
+	async fetch(request, env, ctx) {
 		const problem = setupProblem(env);
 		if (problem) return new Response(`Conector publicado. ${problem}. Veja o passo 3 do GUIA.md.\n`, { status: 503 });
+		if (await signsItself(request)) return Response.json({ error: "invalid_client" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 		// O endereço do conector é o do próprio pedido: não há URL para configurar.
 		return provider(new URL(request.url).origin, env).fetch(request, env, ctx);
 	},

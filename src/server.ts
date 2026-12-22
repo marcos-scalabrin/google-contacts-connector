@@ -6,7 +6,7 @@ import { registerRead } from "./tools/read.ts";
 import { registerUndo } from "./tools/undo.ts";
 import { registerWrite } from "./tools/write.ts";
 
-export const VERSION = "1.2.0";
+export const VERSION = "1.2.1";
 
 const INSTRUCTIONS = `Contatos do Google de uma conta.
 Antes de apagar ou juntar, faça a prévia, mostre à pessoa e espere o sim dela para aquele caso.

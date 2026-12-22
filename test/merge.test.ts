@@ -7,7 +7,7 @@ import { setup, values } from "./setup.ts";
 const people = (google: FakeGoogle, extra: { group?: string } = {}) => {
 	const keep = google.add({
 		names: [{ givenName: "Carlos", familyName: "Dias" }],
-		emailAddresses: [{ value: "carlos@acme.com", type: "work" }],
+		emailAddresses: [{ value: "carlos@acme.example", type: "work" }],
 		phoneNumbers: [{ value: "+55 11 90000-0003", type: "mobile" }],
 		organizations: [{ name: "Acme" }],
 		biographies: [{ value: "Cliente desde 2020", contentType: "TEXT_PLAIN" }],
@@ -15,7 +15,7 @@ const people = (google: FakeGoogle, extra: { group?: string } = {}) => {
 	const duplicate = google.add(
 		{
 			names: [{ givenName: "Carlinhos", familyName: "D." }],
-			emailAddresses: [{ value: "Carlos@Acme.com", type: "home" }, { value: "carlos@casa.com" }],
+			emailAddresses: [{ value: "Carlos@Acme.example", type: "home" }, { value: "carlos@casa.example" }],
 			phoneNumbers: [{ value: "(11) 90000-0003", type: "work" }, { value: "+55 11 3000-0000" }],
 			organizations: [{ name: "ACME", title: "Comprador" }, { name: "Beta" }],
 			birthdays: [{ date: { year: 1980, month: 3, day: 1 } }],
@@ -37,7 +37,7 @@ test("junta tudo num contato só e apaga o duplicado", async () => {
 	assert.equal(result.status, "done");
 	assert.deepEqual([...google.contacts.keys()], [keep]);
 	const { fields, photo } = google.contacts.get(keep)!;
-	assert.deepEqual(values(google, keep, "emailAddresses"), ["carlos@acme.com", "carlos@casa.com"]);
+	assert.deepEqual(values(google, keep, "emailAddresses"), ["carlos@acme.example", "carlos@casa.example"]);
 	assert.deepEqual(values(google, keep, "phoneNumbers"), ["+55 11 90000-0003", "+55 11 3000-0000"]);
 	assert.deepEqual(fields.organizations, [{ name: "Acme", title: "Comprador" }, { name: "Beta" }]);
 	assert.deepEqual(fields.birthdays, [{ date: { year: 1980, month: 3, day: 1 } }]);
@@ -72,7 +72,7 @@ test("junta vários de uma vez, sem repetir notas nem dados", async () => {
 	const { google, merge } = await setup();
 	const same: Fields = {
 		names: [{ givenName: "Eva", familyName: "Reis" }],
-		emailAddresses: [{ value: "eva@x.com" }],
+		emailAddresses: [{ value: "eva@x.example" }],
 		biographies: [{ value: "Nota igual" }],
 	};
 	const names = [same, same, { ...same, phoneNumbers: [{ value: "+55 11 90000-0009" }] }].map((f) => google.add(f));
@@ -86,7 +86,7 @@ test("junta vários de uma vez, sem repetir notas nem dados", async () => {
 
 test("duplicado que não acrescenta nada: só apaga", async () => {
 	const { google, merge } = await setup();
-	const [a, b] = [1, 2].map(() => google.add({ names: [{ givenName: "Eva" }], emailAddresses: [{ value: "eva@x.com" }] }));
+	const [a, b] = [1, 2].map(() => google.add({ names: [{ givenName: "Eva" }], emailAddresses: [{ value: "eva@x.example" }] }));
 	const { preview } = await merge(a!, b!);
 	assert.deepEqual([preview.added, preview.left_out], [[], []]);
 	assert.deepEqual(google.writes().map((c) => c.method), ["DELETE"]);
@@ -121,7 +121,7 @@ test("se o Google perde um dado na gravação, ninguém é apagado", async () =>
 	const { keep, duplicate } = people(google);
 	google.before = ({ method, path }) => {
 		if (method === "GET" && path === keep && google.writes().length) {
-			google.contacts.get(keep)!.fields.emailAddresses = [{ value: "carlos@acme.com" }];
+			google.contacts.get(keep)!.fields.emailAddresses = [{ value: "carlos@acme.example" }];
 		}
 	};
 	const { result } = await merge(keep, duplicate);

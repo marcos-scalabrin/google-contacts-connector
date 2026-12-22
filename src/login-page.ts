@@ -38,6 +38,7 @@ async function askConsent(request: Request, { OAUTH_PROVIDER: oauth, LOGIN_GATE:
 	if (!knownReturn(new URL(request.url).searchParams.get("redirect_uri"))) {
 		return html("Este aplicativo não pode usar o conector", "<p>Só o Claude pode pedir acesso. Se você chegou aqui por um link que recebeu, feche a página.</p>", 400);
 	}
+	if (!gate) return html("Conector atualizado pela metade", "<p>Quem publicou o conector precisa usar o <code>wrangler.jsonc</code> novo. Veja Atualizar no GUIA.md.</p>", 503);
 	if (!(await gate.getByName("logins").enter())) {
 		return html("Muitas tentativas de conexão hoje", "<p>Tente de novo amanhã. Quem já está conectado continua funcionando.</p>", 429);
 	}
@@ -130,10 +131,11 @@ function consentForm(app: ConsentDescription, handle: string) {
 		? `Publicado por <strong>${escape(app.clientDomain)}</strong>.`
 		: "O nome foi informado pelo próprio aplicativo e não é verificado.";
 	const local = app.redirectIsLoopback
-		? "<p><strong>O acesso vai para um programa neste computador.</strong> Só continue se foi você que começou agora.</p>"
+		? "<p><strong>O acesso vai para um programa neste computador.</strong></p>"
 		: "";
 	return `<p><strong>${escape(app.clientName)}</strong> quer usar este conector. ${origin}</p>
 <p>O acesso será enviado para <strong>${escape(app.redirectHost)}</strong>.</p>${local}
+<p><strong>Só continue se foi você que começou esta conexão agora, no Claude.</strong> Se recebeu este link de alguém, cancele.</p>
 <p>Ele vai poder ver, criar, editar, juntar e apagar contatos e marcadores. No próximo passo, o Google pede o seu login.</p>
 <form method="post">
 <input type="hidden" name="handle" value="${escape(handle)}">

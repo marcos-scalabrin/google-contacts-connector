@@ -421,10 +421,10 @@ async function undoMerge(ctx: Context, change: Extract<Change, { kind: "merge" }
 		return;
 	}
 	const restored = await restoreDeleted(ctx, change, result);
+	const next = await noteProgress(ctx, { ...change, restored }); // antes de limpar: se cair aqui, ninguém volta em dobro
 	try {
 		result.redo = await restoreFields(ctx, change, force, result.notes);
 	} catch (err) {
-		const next = await noteProgress(ctx, { ...change, restored });
 		throw new UserError(`Os apagados voltaram, mas o contato que ficou ainda tem os dados deles: ${messageOf(err)} ${next}`);
 	}
 }
@@ -507,7 +507,8 @@ async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "del
 	const retry = !!change.restored;
 	const done = [...(change.restored ?? [])];
 	const failed: string[] = [];
-	let refused = false;
+	const refused: string[] = [];
+	if (!retry) await ctx.backups.start({ ...change, restored: [] });
 	for (const saved of change.deleted) {
 		const { person } = saved;
 		if (done.includes(person.resourceName)) continue;
@@ -519,17 +520,21 @@ async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "del
 			failed.push(`${nameOf(person)} falhou: ${messageOf(err)}.`);
 			// Dado recusado é problema deste contato: os outros ainda podem voltar. O resto (rede, cota) pararia todos.
 			if (!(err instanceof GoogleError && err.status === 400)) break;
-			refused = true;
+			refused.push(nameOf(person));
 		}
 	}
 	if (!failed.length) return done;
 	const next = await noteProgress(ctx, { ...change, restored: done });
-	const way = refused
-		? `O Google não aceitou os dados como estavam. Eles continuam guardados: show_change mostra tudo, para recriar com create_contact.${
-				change.kind === "merge" ? " O contato que ficou não foi mexido e ainda tem o que recebeu na junção." : ""
-			} `
-		: "";
-	throw new UserError(`Voltaram ${done.length} de ${change.deleted.length}. ${failed.join(" ")} ${way}${next}`);
+	const parts = [`Voltaram ${done.length} de ${change.deleted.length}.`, ...failed];
+	if (change.kind === "merge") parts.push("O contato que ficou não foi mexido e ainda tem o que recebeu na junção.");
+	if (refused.length) {
+		parts.push(
+			`O Google não aceitou os dados de ${refused.join(", ")} como estavam. Eles continuam guardados: show_change mostra tudo. ` +
+				"Repetir não resolve: recrie em contacts.google.com com o que ela mostra.",
+		);
+	}
+	if (failed.length > refused.length) parts.push(next);
+	throw new UserError(parts.join(" "));
 }
 
 async function exists(ctx: Context, person: Person): Promise<boolean> {

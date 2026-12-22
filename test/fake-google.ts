@@ -69,6 +69,11 @@ export class FakeGoogle {
 		Object.assign(contact.fields, fields);
 		contact.version++;
 	}
+	/** O Worker que estava no meio de uma gravação morreu: outro pode gravar. */
+	revive() {
+		this.before = () => {};
+		this.#writing = false;
+	}
 	writes() {
 		return this.calls.filter((c) => c.method !== "GET");
 	}

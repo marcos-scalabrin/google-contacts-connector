@@ -3,8 +3,8 @@
  *
  * Abrir a página de acesso grava no KV antes de saber quem é a pessoa, e o plano
  * grátis dá mil gravações por dia, as mesmas que as cópias de segurança usam.
- * Com o teto, um estranho pode no máximo impedir conexões novas até o dia
- * seguinte. Quem já está conectado continua lendo e gravando.
+ * Com o teto, um estranho que abre a página sem parar impede só conexões novas,
+ * até o dia seguinte. Quem já está conectado continua lendo e gravando.
  *
  * A conta fica num Durable Object porque ele, ao contrário do KV, soma certo com
  * pedidos ao mesmo tempo e tem cota própria.

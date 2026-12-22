@@ -28,14 +28,14 @@ A People API não tem comando para juntar contatos, nem lixeira, nem histórico.
 4. **Nada some calado.** Um segundo nome ou aniversário vai para as notas. O que não cabe no contato aparece na prévia, em `left_out`.
 5. **Marcador não leva contato junto.** A API tem uma opção de apagar o marcador com todos os contatos dele. Aqui ela vai sempre desligada, e nenhuma ferramenta a expõe. Quem só tinha aquele marcador vai antes para Meus contatos.
 6. **Desfazer.** Por 30 dias, `undo_change` volta os valores e recria o que foi apagado. Se o contato mudou de novo depois, ele avisa em vez de passar por cima. Ao desfazer uma junção, primeiro ele recria os apagados e só depois tira os dados deles do contato que ficou.
-7. **A cópia abre.** Se o Google recusar recriar um contato, `show_change` mostra tudo o que a cópia guardou, para recriar à mão.
+7. **A cópia abre.** Se o Google recusar recriar um contato, `show_change` mostra tudo o que a cópia guardou, para a pessoa recriar em contacts.google.com.
 
 ### O que o desfazer não alcança
 
 - Um contato recriado volta com outro endereço interno no Google. Aplicativos que guardavam o endereço antigo perdem a ligação.
 - A foto que uma junção trouxe só sai se ainda for a mesma.
-- Se o Google recusar recriar um contato, a foto dele fica guardada mas `show_change` não a mostra.
-- Pedir o mesmo desfazer duas vezes ao mesmo tempo pode recriar um contato em dobro. `find_duplicates` acha.
+- Se o Google recusar recriar um contato, a foto dele fica guardada mas `show_change` não a mostra. O desfazer dessa mudança também não termina sozinho: recrie o contato em contacts.google.com e, se era uma junção, tire à mão o que sobrou no contato que ficou.
+- Pedir o mesmo desfazer duas vezes ao mesmo tempo pode recriar um contato em dobro. Refazer uma junção que parou no meio e depois desfazer as duas também. `find_duplicates` acha.
 - Contatos e marcadores criados não entram no histórico: para desfazer, apague.
 - Um marcador recriado também volta com outro endereço interno. Mudanças mais antigas feitas nele deixam de poder ser desfeitas.
 
@@ -55,7 +55,7 @@ O contato que o Claude só leu não fica no servidor. O que ele mudou, juntou ou
 
 **Quem entra:** só as contas de `ALLOWED_EMAILS`, conferidas no login, a cada renovação e a cada chamada. Com a lista vazia, o conector não atende ninguém.
 
-**Qual aplicativo entra:** só o Claude. O nome na página de aprovação qualquer um inventa, então o que decide é o destino: o acesso só é enviado para o endereço de retorno do Claude ou, no caso do Claude Code, para um programa no teu computador. Não há registro aberto de aplicativos. Para usar outro, acrescente o endereço dele em `src/callers.ts`.
+**Para onde o acesso vai:** só para o Claude. O nome na página de aprovação qualquer um inventa, então o que decide é o destino: o acesso só é enviado para o endereço de retorno do Claude ou, no caso do Claude Code, para um programa no teu computador. Isso garante o destino, não quem pediu: **não aprove um link de conexão que alguém te mandou**, porque o acesso iria para o Claude dessa pessoa. Aprove só o que você mesmo começou. Não há registro aberto de aplicativos. Para usar outro, acrescente o endereço dele em `src/callers.ts`.
 
 **O que convém saber:**
 
@@ -64,7 +64,10 @@ O contato que o Claude só leu não fica no servidor. O que ele mudou, juntou ou
 - **Quem administra a conta da Cloudflare pode ler tudo**, porque tem o segredo. Por isso cada pessoa publica a sua cópia.
 - **Trocar `CONNECTOR_SECRET` inutiliza as cópias de segurança** já feitas.
 - **O acesso é tudo ou nada.** Não há modo só de leitura.
-- **O endereço é público**, como todo Worker. Um estranho não passa do login, mas pode gastar a cota gratuita de 100 mil pedidos por dia. Pode também gastar as 100 tentativas de login do dia, e aí ninguém novo conecta até as 21h de Brasília, quando a conta zera. Quem já está conectado continua lendo e gravando. E pode fazer o Worker ler uma página pública qualquer, porque é assim que um aplicativo se identifica no protocolo: nada dela é guardado.
+- **O endereço é público**, como todo Worker. Um estranho não passa do login, mas pode incomodar no plano grátis. Tudo volta ao normal às 21h de Brasília, quando as cotas zeram:
+  - gastar as 100 tentativas de login do dia. Aí ninguém novo conecta, mas quem já está conectado continua lendo e gravando;
+  - gastar os 100 mil pedidos do dia. Aí o conector para para todos;
+  - fazer o Worker ler páginas públicas que ele escolher, porque é assim que um aplicativo se identifica no protocolo. Nada disso vai para o KV.
 
 **Para desligar de vez:** remova o conector no Claude, tire o acesso em <https://myaccount.google.com/permissions> e apague o Worker e o KV no painel da Cloudflare.
 
@@ -139,7 +142,7 @@ Para rodar no teu computador, rode `npm run setup`, preencha o `.dev.vars` e use
 ## Limites conhecidos
 
 - `find_duplicates` compara todos os contatos de uma vez. Com alguns milhares, pode passar do limite de processamento do plano grátis da Cloudflare (10 ms por pedido) e dar erro 1102. O plano pago resolve.
-- No plano grátis, a Cloudflare aceita mil gravações por dia no KV. Cada mudança gasta de uma a três, então uma faxina de centenas de junções pode parar no meio: nada se perde, e volta a funcionar às 21h de Brasília.
+- No plano grátis, a Cloudflare aceita mil gravações por dia no KV. Cada mudança gasta de uma a três, um desfazer até cinco, cada login umas quatro e cada renovação do acesso, que acontece de hora em hora com o conector em uso, duas. Então uma faxina de centenas de junções pode parar no meio: nada se perde, e volta a funcionar às 21h de Brasília.
 - Apagar ou juntar contato com foto muito grande, de alguns megabytes, pode encostar no mesmo limite de 10 ms. Até 1 MB, a cópia mediu menos de 5 ms no motor da Cloudflare rodando local.
 - Um contato criado agora pode levar alguns minutos para aparecer na busca. É o cache do Google.
 - Uma conexão é de uma conta Google. Para duas contas, veja o guia.
