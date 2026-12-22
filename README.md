@@ -62,10 +62,33 @@ Os contatos em si não ficam no servidor. Eles passam por ele a caminho do Claud
 
 ## Por dentro
 
+```mermaid
+flowchart TB
+    pessoa(["Você"])
+    claude["Claude"]
+
+    subgraph cloudflare["Tua conta da Cloudflare"]
+        worker["Worker<br/>o servidor MCP"]
+        kv[("KV<br/>logins e cópias cifradas")]
+    end
+
+    subgraph google["Google"]
+        oauth["Login do Google<br/>com o app do teu projeto"]
+        api["People API<br/>os teus contatos"]
+    end
+
+    pessoa -->|"pede e aprova"| claude
+    claude -->|"Login 1, OAuth: o Claude entra no Worker"| worker
+    worker <-->|"guarda e consulta"| kv
+    worker -->|"Login 2, OAuth: o Worker entra na tua conta"| oauth
+    worker <-->|"lê e grava contatos"| api
 ```
-Claude ──OAuth──> Worker na Cloudflare ──OAuth──> Google People API
-                        └── KV: login e cópias cifradas
-```
+
+- **Onde roda:** o servidor MCP é o Worker, na rede da Cloudflare. Nada fica ligado no teu computador.
+- **Um login puxa o outro:** ao conectar, o Claude abre a página do Worker, e ela te leva ao Google. O Claude recebe só o acesso ao Worker, nunca o do Google.
+- **Cada pessoa publica a própria cópia:** a tua conta da Cloudflare, o teu projeto do Google e o teu KV. Não existe um servidor central, e uma cópia não enxerga a outra.
+
+O código:
 
 ```
 src/
