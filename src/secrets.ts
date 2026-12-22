@@ -6,15 +6,31 @@ const utf8 = new TextEncoder();
 export const encode = (text: string) => utf8.encode(text);
 export const hex = (data: ArrayBuffer) => Array.from(new Uint8Array(data), (b) => b.toString(16).padStart(2, "0")).join("");
 
+// O Worker tem a conversão pronta, umas 25 vezes mais rápida que a de baixo. Com
+// foto, é a diferença entre caber ou não nos 10 ms do plano grátis. O Node 22, dos testes, não tem.
+type Native = { toBase64?: () => string };
+type NativeStatic = { fromBase64?: (text: string) => Uint8Array<ArrayBuffer> };
+
 export function toBase64(bytes: Uint8Array): string {
+	const native = (bytes as Native).toBase64?.();
+	if (native !== undefined) return native;
 	let binary = "";
 	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
 	return btoa(binary);
 }
-export const fromBase64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+export const fromBase64 = (text: string): Uint8Array<ArrayBuffer> =>
+	(Uint8Array as NativeStatic).fromBase64?.(text) ?? Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/** Por que este CONNECTOR_SECRET não serve, ou undefined. O valor de exemplo de versões antigas é público. */
+export function secretProblem(secret: string): string | undefined {
+	if (secret.startsWith("troque-por")) return "CONNECTOR_SECRET ainda é o valor de exemplo";
+	if (secret.length < 32) return "CONNECTOR_SECRET precisa de pelo menos 32 caracteres";
+	return undefined;
+}
 
 async function derive(secret: string, use: string, account: string) {
-	if (!secret || secret.length < 32) throw new Error("Defina o segredo CONNECTOR_SECRET com pelo menos 32 caracteres");
+	const problem = secretProblem(secret);
+	if (problem) throw new Error(problem);
 	const root = await crypto.subtle.importKey("raw", encode(secret), "HKDF", false, ["deriveKey", "deriveBits"]);
 	const params = {
 		name: "HKDF",

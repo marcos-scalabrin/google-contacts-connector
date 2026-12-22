@@ -1,5 +1,7 @@
 # Publicar e conectar
 
+Os comandos são para o terminal do Linux ou do Mac. No Windows, use o WSL.
+
 Você vai precisar de Node 22.18 ou mais novo, uma conta na Cloudflare (o plano grátis serve para começar) e uma conta Google.
 
 São cinco passos, nesta ordem, porque cada um usa o resultado do anterior.
@@ -15,7 +17,7 @@ npx wrangler login
 npx wrangler deploy
 ```
 
-O `login` abre o navegador. O `deploy` cria o banco KV sozinho, anota o id dele em `wrangler.jsonc` e mostra o endereço, parecido com:
+O `login` abre o navegador. O `deploy` cria o banco KV e o contador de logins sozinho, anota o id dele em `wrangler.jsonc` e mostra o endereço, parecido com:
 
 ```
 https://google-contacts-connector.SEU-SUBDOMINIO.workers.dev
@@ -60,12 +62,10 @@ Tudo em <https://console.cloud.google.com>.
 ## 3. Guardar os segredos
 
 ```bash
-cp .dev.vars.example .dev.vars
-sed -i "s/^CONNECTOR_SECRET=.*/CONNECTOR_SECRET=$(openssl rand -hex 32)/" .dev.vars
-nano .dev.vars
+npm run setup
 ```
 
-No editor, preencha:
+Ele cria o arquivo `.dev.vars`, com o `CONNECTOR_SECRET` já sorteado. Abra o arquivo num editor de texto e preencha:
 
 - `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`, do passo 2;
 - `ALLOWED_EMAILS`, com as contas Google que podem usar o conector, separadas por vírgula.
@@ -120,6 +120,9 @@ Depois acrescente o endereço novo, com `/callback`, ao mesmo cliente do Google.
 | Faltou a permissão de contatos | Conecte de novo e deixe a caixa de contatos marcada. |
 | Esta conta não pode usar o conector | O e-mail não está em `ALLOWED_EMAILS`. Corrija o `.dev.vars` e envie de novo. |
 | Acesso bloqueado pelo administrador | A conta é de uma empresa que restringe aplicativos. Quem administra o Google Workspace precisa liberar. |
+| Este aplicativo não pode usar o conector | O pedido não veio do Claude. Conecte pelas configurações do Claude, não por um link que você recebeu. |
+| Muitas tentativas de conexão hoje | O teto diário de logins foi atingido. Tente depois das 21h de Brasília. |
+| `CONNECTOR_SECRET` ainda é o valor de exemplo, ou é curto | Rode `npm run setup` e envie os segredos de novo. |
 | Parou depois de uma semana | O app do Google está em teste. Reconecte, ou publique o app no passo 2.5. |
 | Erro 1102 ao procurar duplicados | Limite do plano grátis da Cloudflare. Veja os limites no README. |
 
@@ -128,3 +131,5 @@ Para ver os logs na hora: `npx wrangler tail`.
 ## Atualizar
 
 Troque os arquivos de `src/` e rode `npm install && npm test && npx wrangler deploy`. Os segredos e o KV continuam os mesmos.
+
+**Da 1.1 para a 1.2:** o `wrangler.jsonc` ganhou as partes `durable_objects` e `migrations`. Use o arquivo novo e ponha nele o `id` do KV que está no teu. Quem já está conectado continua conectado.

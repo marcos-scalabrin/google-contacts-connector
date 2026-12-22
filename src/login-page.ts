@@ -9,6 +9,7 @@ import {
 	type OAuthHelpers,
 	authorizationErrorRedirect,
 } from "@cloudflare/workers-oauth-provider";
+import { knownClient, knownReturn } from "./callers.ts";
 import { messageOf } from "./errors.ts";
 import { CONTACTS, type Session, authorizeUrl, exchangeCode, mayEnter, whoIs } from "./google-login.ts";
 
@@ -24,7 +25,7 @@ export async function loginPages(request: Request, env: AuthEnv): Promise<Respon
 		return html("Página não encontrada", "", 404);
 	} catch (err) {
 		if (err instanceof AuthorizationError) {
-			if (err.redirectTo) return redirect(err.redirectTo);
+			if (err.redirectTo) return redirect(err.redirectTo); // só chega aqui com retorno conhecido
 			return html("Este pedido de acesso não vale mais", "<p>Volte ao Claude e conecte de novo.</p>", 400);
 		}
 		console.error("login failed:", messageOf(err));
@@ -32,7 +33,15 @@ export async function loginPages(request: Request, env: AuthEnv): Promise<Respon
 	}
 }
 
-async function askConsent(request: Request, { OAUTH_PROVIDER: oauth }: AuthEnv) {
+async function askConsent(request: Request, { OAUTH_PROVIDER: oauth, LOGIN_GATE: gate }: AuthEnv) {
+	// Antes de tudo, sem gravar nem buscar nada: o nome na página é o que o aplicativo quiser, o retorno não.
+	const { searchParams } = new URL(request.url);
+	if (!knownReturn(searchParams.get("redirect_uri")) || !knownClient(searchParams.get("client_id"))) {
+		return html("Este aplicativo não pode usar o conector", "<p>Só o Claude pode pedir acesso. Se você chegou aqui por um link que recebeu, feche a página.</p>", 400);
+	}
+	if (!(await gate.getByName("logins").enter())) {
+		return html("Muitas tentativas de conexão hoje", "<p>Tente de novo amanhã. Quem já está conectado continua funcionando.</p>", 429);
+	}
 	const wanted = await oauth.parseAuthRequest(request);
 	const details = await oauth.describeConsent(wanted);
 	const { handle, headers } = await oauth.beginConsent(wanted);

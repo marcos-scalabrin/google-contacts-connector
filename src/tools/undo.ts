@@ -1,8 +1,36 @@
 /** Histórico e desfazer. */
 import { z } from "zod";
 import { undo } from "../actions.ts";
-import { KEEP_DAYS } from "../backup.ts";
+import { type Change, KEEP_DAYS, type Saved } from "../backup.ts";
+import { nameOf, pick } from "../contact.ts";
+import { FIELDS } from "../people-api.ts";
 import { OVERWRITES, READS, type Register, reply } from "./shared.ts";
+
+const changeId = z.string().regex(/^\d{13}-[0-9a-f]{8}$/, "Use o change_id que a mudança devolveu");
+
+/** Tudo que a cópia tem do contato, no formato do Google, para nada ficar de fora. */
+const saved = ({ person, photo }: Saved) => ({
+	name: nameOf(person),
+	fields: Object.fromEntries(Object.entries(pick(person, [...FIELDS])).filter(([, list]) => list.length)),
+	...(photo && { photo: "guardada, volta com undo_change" }),
+});
+
+function details(change: Change) {
+	switch (change.kind) {
+		case "edit":
+			return { contact: change.contact, before: change.before, after: change.after };
+		case "merge":
+			return { contact: change.contact, before: change.before, after: change.after, deleted: change.deleted.map(saved) };
+		case "delete":
+			return { deleted: change.deleted.map(saved) };
+		case "rename_label":
+			return { label: change.label, before: change.before, after: change.after };
+		case "label_members":
+			return { label: change.label, added: change.added, removed: change.removed };
+		case "delete_label":
+			return { label: change.label, name: change.name, members: change.members };
+	}
+}
 
 export const registerUndo: Register = (server, ctx) => {
 	server.registerTool(
@@ -27,6 +55,23 @@ export const registerUndo: Register = (server, ctx) => {
 	);
 
 	server.registerTool(
+		"show_change",
+		{
+			title: "Ver a cópia de uma mudança",
+			description:
+				"Mostra a cópia guardada de uma mudança: os dados de antes e os contatos apagados, por inteiro. " +
+				"Serve para conferir antes de desfazer, ou para recriar um contato à mão se o Google recusar o desfazer.",
+			inputSchema: z.strictObject({ change_id: changeId }),
+			annotations: READS,
+		},
+		({ change_id }) =>
+			reply(ctx, async () => {
+				const change = await ctx.backups.get(change_id);
+				return { what: change.summary, at: new Date(change.at).toISOString(), undone: change.undone ?? false, ...details(change) };
+			}),
+	);
+
+	server.registerTool(
 		"undo_change",
 		{
 			title: "Desfazer",
@@ -34,7 +79,7 @@ export const registerUndo: Register = (server, ctx) => {
 				"Desfaz uma mudança: volta os valores de antes, recria contatos e marcadores apagados e reverte mudanças em marcadores. " +
 				"Se o contato mudou de novo depois, recusa e explica. Só use force com o sim da pessoa, porque ele descarta a mudança mais nova.",
 			inputSchema: z.strictObject({
-				change_id: z.string().regex(/^\d{13}-[0-9a-f]{8}$/, "Use o change_id que a mudança devolveu"),
+				change_id: changeId,
 				force: z.boolean().default(false),
 			}),
 			annotations: OVERWRITES,

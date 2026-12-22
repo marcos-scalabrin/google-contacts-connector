@@ -6,7 +6,7 @@ test("publica as ferramentas com marcas honestas de risco", async () => {
 	const { client } = await setup();
 	const { tools } = await client.listTools();
 	const by = (test: (a: any) => boolean) => tools.filter((t) => test(t.annotations)).map((t) => t.name).sort();
-	assert.equal(tools.length, 19);
+	assert.equal(tools.length, 20);
 	assert.deepEqual(by((a) => a.destructiveHint), ["delete_contact", "delete_label", "merge_contacts", "undo_change", "update_contact"]);
 	assert.deepEqual(by((a) => !a.readOnlyHint && !a.destructiveHint), [
 		"change_label_contacts",

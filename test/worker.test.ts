@@ -1,6 +1,6 @@
 /**
  * O Worker compilado, no mesmo motor da Cloudflare (workerd), do login à junção.
- * Faz o papel do Claude (registro, PKCE, token) e do navegador (cookies).
+ * Faz o papel do Claude (documento em claude.ai, PKCE, token) e do navegador (cookies).
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -10,24 +10,36 @@ import { Miniflare, convertV4MiniflareOptions } from "miniflare";
 import { FakeGoogle } from "./fake-google.ts";
 
 const ORIGIN = "https://conector.example";
-const BACK = "https://claude.example/volta";
+const BACK = "https://claude.ai/api/mcp/auth_callback";
+const CLAUDE = "https://claude.ai/oauth/cliente-de-teste";
+const SECRET = "segredo-de-teste-com-mais-de-32-caracteres";
 const google = new FakeGoogle();
 let worker: Miniflare;
+/** documentos de aplicativo publicados na internet de mentira, e quem o Worker foi buscar */
+const documents = new Map<string, object>();
+const fetched: string[] = [];
+const publish = (client_id: string, client_name: string, redirect_uris: string[]) =>
+	documents.set(client_id, { client_id, client_name, redirect_uris, token_endpoint_auth_method: "none" });
+publish(CLAUDE, "Claude", [BACK]);
 
-const start = (allowed: string) =>
+const start = (allowed: string, secret = SECRET) =>
 	new Miniflare(convertV4MiniflareOptions({
 		modules: true,
 		scriptPath: "dist/index.js",
 		compatibilityDate: "2026-12-01",
 		compatibilityFlags: ["global_fetch_strictly_public"],
 		kvNamespaces: ["OAUTH_KV"],
+		durableObjects: { LOGIN_GATE: { className: "LoginGate", useSQLite: true } },
 		bindings: {
 			GOOGLE_CLIENT_ID: "id-do-google",
 			GOOGLE_CLIENT_SECRET: "segredo-do-google",
-			CONNECTOR_SECRET: "segredo-de-teste-com-mais-de-32-caracteres",
+			CONNECTOR_SECRET: secret,
 			ALLOWED_EMAILS: allowed,
 		},
 		outboundService: async (request: any) => {
+			const document = documents.get(request.url);
+			if (!/google/.test(new URL(request.url).host)) fetched.push(request.url);
+			if (document) return Response.json(document) as any;
 			const body = request.method === "GET" ? undefined : await request.arrayBuffer();
 			const headers = Object.fromEntries(request.headers);
 			const response = await google.fetch(request.url, { method: request.method, headers, body });
@@ -45,18 +57,14 @@ before(() => {
 after(() => worker.dispose());
 
 const verifier = "v".repeat(64);
-async function openConsent(name = "Claude") {
-	const registered = await call("/register", {
-		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ client_name: name, redirect_uris: [BACK], token_endpoint_auth_method: "none" }),
-	});
-	const { client_id } = (await registered.json()) as { client_id: string };
+const kv = async () => (await worker.getKVNamespace("OAUTH_KV")) as any;
+const keys = async () => ((await (await kv()).list()).keys as { name: string }[]).map((k) => k.name).sort();
+async function openConsent(client_id = CLAUDE, redirect_uri = BACK) {
 	const page = await call(
 		`/authorize?${new URLSearchParams({
 			response_type: "code",
 			client_id,
-			redirect_uri: BACK,
+			redirect_uri,
 			state: "estado-do-claude",
 			code_challenge: createHash("sha256").update(verifier).digest("base64url"),
 			code_challenge_method: "S256",
@@ -66,8 +74,8 @@ async function openConsent(name = "Claude") {
 	const html = await page.text();
 	return { client_id, page, html, cookie: cookiesOf(page), handle: /name="handle" value="([^"]+)"/.exec(html)?.[1] ?? "" };
 }
-async function toGoogle() {
-	const consent = await openConsent();
+async function toGoogle(client_id = CLAUDE) {
+	const consent = await openConsent(client_id);
 	const approved = await call("/authorize", { ...form({ handle: consent.handle, decision: "allow" }), headers: { Cookie: consent.cookie } });
 	const location = new URL(approved.headers.get("Location")!);
 	return { ...consent, location, state: location.searchParams.get("state")!, cookie: cookiesOf(approved) };
@@ -82,9 +90,10 @@ test("sem login, /mcp responde 401 e diz onde entrar", async () => {
 });
 
 test("a página de acesso escapa o nome do aplicativo e não abre dentro de outra", async () => {
-	const { page, html } = await openConsent('<script>alert("oi")</script>');
+	publish(`${CLAUDE}/2`, '<script>alert("oi")</script>', [BACK]);
+	const { page, html } = await openConsent(`${CLAUDE}/2`);
 	assert.ok(!html.includes("<script"), "o nome não vira código");
-	assert.match(html, /claude\.example/);
+	assert.match(html, /enviado para <strong>claude\.ai</);
 	assert.match(page.headers.get("Content-Security-Policy")!, /frame-ancestors 'none'/);
 });
 
@@ -166,8 +175,108 @@ test("do login à junção, e a renovação do acesso", async () => {
 	google.refreshTokens.add("refresh-1");
 });
 
+test("um site estranho não pede acesso, nem com o nome do Claude", async () => {
+	const evil = "https://estranho.example/cliente.json";
+	publish(evil, "Claude", ["https://estranho.example/volta", BACK]);
+	const [before, seen] = [await keys(), fetched.length];
+	for (const [client, back] of [
+		[evil, "https://estranho.example/volta"],
+		[evil, BACK],
+		[CLAUDE, "https://estranho.example/volta"],
+	] as const) {
+		const { page, html, handle } = await openConsent(client, back);
+		assert.equal(page.status, 400);
+		assert.equal(page.headers.get("Location"), null, "nem leva a pessoa para o site dele");
+		assert.match(html, /Só o Claude pode pedir acesso/);
+		assert.equal(handle, "");
+	}
+	const asBasic = { Authorization: `Basic ${btoa(`${encodeURIComponent(evil)}:x`)}` };
+	const refresh = { grant_type: "refresh_token", refresh_token: "x" };
+	assert.equal((await call("/token", form({ ...refresh, client_id: evil }))).status, 401);
+	assert.equal((await call("/token", { ...form(refresh), headers: asBasic })).status, 401);
+	assert.equal(fetched.length, seen, "não busca o endereço do estranho");
+	assert.deepEqual(await keys(), before, "não grava nada");
+});
+
+test("não há registro aberto, e o Claude sabe como se identificar", async () => {
+	const before = await keys();
+	const body = JSON.stringify({ client_name: "x".repeat(1_000_000), redirect_uris: [BACK], token_endpoint_auth_method: "none" });
+	const registered = await call("/register", { method: "POST", headers: { "Content-Type": "application/json" }, body });
+	assert.equal(registered.status, 404);
+	assert.deepEqual(await keys(), before);
+	// As duas marcas que a documentação do Claude pede para ele dispensar o registro.
+	const metadata = (await (await call("/.well-known/oauth-authorization-server")).json()) as Record<string, unknown>;
+	assert.equal(metadata.registration_endpoint, undefined);
+	assert.equal(metadata.client_id_metadata_document_supported, true);
+	assert.ok((metadata.token_endpoint_auth_methods_supported as string[]).includes("none"));
+});
+
+test("o Claude Code recebe o acesso em qualquer porta deste computador", async () => {
+	publish(`${CLAUDE}-code`, "Claude Code", ["http://localhost/callback", "http://127.0.0.1/callback"]);
+	for (const back of ["http://localhost:3118/callback", "http://127.0.0.1:50123/callback"]) {
+		const { page, html } = await openConsent(`${CLAUDE}-code`, back);
+		assert.equal(page.status, 200);
+		assert.match(html, /programa neste computador/);
+	}
+});
+
+test("quem se registrou na versão antiga continua conectado, se for o Claude", async () => {
+	const old = (clientId: string, redirectUri: string) => ({
+		clientId,
+		redirectUris: [redirectUri],
+		clientName: "Claude",
+		grantTypes: ["authorization_code", "refresh_token"],
+		responseTypes: ["code"],
+		registrationDate: 1,
+		tokenEndpointAuthMethod: "none",
+	});
+	const store = await kv();
+	await store.put("client:antigo", JSON.stringify(old("antigo", BACK)));
+	await store.put("client:estranho", JSON.stringify(old("estranho", "https://estranho.example/volta")));
+	assert.equal((await openConsent("estranho", "https://estranho.example/volta")).page.status, 400);
+
+	const { state, cookie } = await toGoogle("antigo");
+	const back = await call(`/callback?code=codigo&state=${state}`, { headers: { Cookie: cookie } });
+	const code = new URL(back.headers.get("Location")!).searchParams.get("code")!;
+	const exchange = (data: Record<string, string>) => call("/token", form({ client_id: "antigo", resource: `${ORIGIN}/mcp`, ...data }));
+	const first = await exchange({ grant_type: "authorization_code", code, redirect_uri: BACK, code_verifier: verifier });
+	const { refresh_token } = (await first.json()) as { refresh_token: string };
+	assert.equal((await exchange({ grant_type: "refresh_token", refresh_token })).status, 200);
+});
+
+test("abrir a página de acesso sem parar esbarra no teto do dia, e quem está conectado continua", async () => {
+	const { state, cookie } = await toGoogle();
+	const back = await call(`/callback?code=codigo&state=${state}`, { headers: { Cookie: cookie } });
+	const code = new URL(back.headers.get("Location")!).searchParams.get("code")!;
+	const exchange = (data: Record<string, string>) => call("/token", form({ client_id: CLAUDE, resource: `${ORIGIN}/mcp`, ...data }));
+	const first = await exchange({ grant_type: "authorization_code", code, redirect_uri: BACK, code_verifier: verifier });
+	const { refresh_token } = (await first.json()) as { refresh_token: string };
+
+	const before = (await keys()).length;
+	const statuses = await Promise.all(Array.from({ length: 150 }, async () => (await openConsent()).page.status));
+	const opened = statuses.filter((s) => s === 200).length;
+	assert.ok(opened > 0 && opened <= 100, `${opened} páginas abertas`);
+	assert.equal(statuses.filter((s) => s === 429).length, 150 - opened);
+	assert.equal((await keys()).length - before, opened, "a recusa não grava no KV");
+	assert.equal((await exchange({ grant_type: "refresh_token", refresh_token })).status, 200);
+});
+
+test("o conector não atende com o segredo de exemplo nem com um curto", async () => {
+	await worker.dispose();
+	for (const [secret, reason] of [
+		["troque-por-64-caracteres-aleatorios", /valor de exemplo/],
+		["curto", /pelo menos 32/],
+	] as const) {
+		worker = start("ana@example.com", secret);
+		const response = await call("/mcp");
+		assert.equal(response.status, 503);
+		assert.match(await response.text(), reason);
+		await worker.dispose();
+	}
+	worker = start("ana@example.com, outra@example.com");
+});
+
 test("tirar a conta da lista corta quem já estava conectado", async () => {
-	const kv = async () => (await worker.getKVNamespace("OAUTH_KV")) as any;
 	const { client_id, state, cookie } = await toGoogle();
 	const back = await call(`/callback?code=codigo&state=${state}`, { headers: { Cookie: cookie } });
 	const code = new URL(back.headers.get("Location")!).searchParams.get("code")!;
@@ -207,7 +316,7 @@ test("conta fora da lista não entra", async () => {
 test("lista vazia não libera ninguém: o conector nem atende", async () => {
 	await worker.dispose();
 	worker = start(" ");
-	for (const path of ["/", "/mcp", "/authorize", "/register"]) {
+	for (const path of ["/", "/mcp", "/authorize", "/token"]) {
 		const response = await call(path);
 		assert.equal(response.status, 503);
 		assert.match(await response.text(), /Falta definir: ALLOWED_EMAILS/);

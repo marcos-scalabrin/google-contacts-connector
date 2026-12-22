@@ -215,3 +215,63 @@ test("se a resposta se perde depois de recriar, repetir não cria em dobro", asy
 	await call("undo_change", { change_id });
 	assert.equal(google.contacts.size, 1);
 });
+
+/** O Google passa a recusar a criação de quem tem este nome. */
+const refuseToCreate = (google: { fetch: typeof fetch }, givenName: string) => {
+	const real = google.fetch;
+	globalThis.fetch = (async (input: any, init?: any) => {
+		const creating = String(input).includes("people:createContact") && String(init?.body).includes(`"${givenName}"`);
+		return creating
+			? Response.json({ error: { code: 400, message: "campo recusado", status: "INVALID_ARGUMENT" } }, { status: 400 })
+			: real(input, init);
+	}) as typeof fetch;
+	return () => void (globalThis.fetch = real);
+};
+
+test("se o Google recusa recriar um apagado, a cópia mostra tudo o que ele tinha", async () => {
+	const { google, call, refuse } = await setup();
+	const name = google.add({
+		names: [{ givenName: "Ivo", middleName: "Reis" }],
+		phoneNumbers: [{ value: "+55 11 90000-0004" }],
+		occupations: [{ value: "Piloto" }],
+	});
+	const { confirm_token } = await call("preview_delete_contact", { resource_name: name });
+	const { change_id } = await call("delete_contact", { resource_name: name, confirm_token });
+	refuseToCreate(google, "Ivo");
+	await refuse("undo_change", { change_id }, /campo recusado.*show_change/);
+	const { deleted, undone } = await call("show_change", { change_id });
+	assert.equal(undone, false);
+	assert.deepEqual(
+		[deleted[0].fields.names[0].middleName, deleted[0].fields.phoneNumbers[0].value, deleted[0].fields.occupations[0].value],
+		["Reis", "+55 11 90000-0004", "Piloto"],
+	);
+});
+
+test("desfazer junção com um apagado recusado: os dados ficam no contato, os outros voltam, repetir termina", async () => {
+	const { google, call, merge, refuse } = await setup();
+	const keep = google.add({ names: [{ givenName: "Ana" }] });
+	const [bad, good] = ["Bia", "Caio"].map((givenName, i) =>
+		google.add({ names: [{ givenName }], phoneNumbers: [{ value: `+55 11 90000-000${i}` }] }),
+	);
+	const { result } = await merge(keep, bad!, good!);
+	const joined = values(google, keep, "phoneNumbers");
+	assert.equal(joined!.length, 2);
+	const accept = refuseToCreate(google, "Bia");
+	await refuse("undo_change", { change_id: result.change_id }, /Voltaram 1 de 2\. Bia falhou.*não foi mexido/);
+	assert.deepEqual(values(google, keep, "phoneNumbers"), joined, "nada saiu do contato que ficou");
+	accept();
+	await call("undo_change", { change_id: result.change_id });
+	const names = [...google.contacts.values()].map((p) => p.fields.names![0]!.givenName).sort();
+	assert.deepEqual(names, ["Ana", "Bia", "Caio"]);
+	assert.deepEqual(values(google, keep, "phoneNumbers") ?? [], []);
+});
+
+test("desfazer junção recusa antes de recriar alguém se o contato mudou depois", async () => {
+	const { google, call, merge, refuse } = await setup();
+	const keep = google.add({ names: [{ givenName: "Ana" }] });
+	const dup = google.add({ names: [{ givenName: "Aninha" }], nicknames: [{ value: "Nina" }] });
+	const { result } = await merge(keep, dup);
+	await call("update_contact", { resource_name: keep, nickname: "Outro" });
+	await refuse("undo_change", { change_id: result.change_id }, /mudou de novo depois/);
+	assert.equal(google.contacts.size, 1);
+});

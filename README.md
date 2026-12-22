@@ -14,7 +14,7 @@ Servidor MCP remoto que deixa o Claude ler, criar, editar, juntar e apagar os te
 | **Escrever** | `create_contact`, `update_contact`, `preview_delete_contact`, `delete_contact` |
 | **Duplicados** | `find_duplicates`, `preview_merge_contacts`, `merge_contacts` |
 | **Marcadores** | `list_labels`, `list_label_contacts`, `create_label`, `rename_label`, `change_label_contacts`, `preview_delete_label`, `delete_label` |
-| **Desfazer** | `list_changes`, `undo_change` |
+| **Desfazer** | `list_changes`, `show_change`, `undo_change` |
 
 Coisas para pedir: "acha os contatos repetidos e me mostra os cinco primeiros", "junta esses dois", "a Bia trocou de empresa, agora é diretora na Acme", "quem está no marcador Clientes?", "desfaz a última mudança".
 
@@ -27,12 +27,15 @@ A People API não tem comando para juntar contatos, nem lixeira, nem histórico.
 3. **Conferência.** Na junção, ele grava tudo no contato que fica, lê de volta do Google e só apaga os duplicados se os dados chegaram.
 4. **Nada some calado.** Um segundo nome ou aniversário vai para as notas. O que não cabe no contato aparece na prévia, em `left_out`.
 5. **Marcador não leva contato junto.** A API tem uma opção de apagar o marcador com todos os contatos dele. Aqui ela vai sempre desligada, e nenhuma ferramenta a expõe. Quem só tinha aquele marcador vai antes para Meus contatos.
-6. **Desfazer.** Por 30 dias, `undo_change` volta os valores e recria o que foi apagado. Se o contato mudou de novo depois, ele avisa em vez de passar por cima.
+6. **Desfazer.** Por 30 dias, `undo_change` volta os valores e recria o que foi apagado. Se o contato mudou de novo depois, ele avisa em vez de passar por cima. Ao desfazer uma junção, primeiro ele recria os apagados e só depois tira os dados deles do contato que ficou.
+7. **A cópia abre.** Se o Google recusar recriar um contato, `show_change` mostra tudo o que a cópia guardou, para recriar à mão.
 
 ### O que o desfazer não alcança
 
 - Um contato recriado volta com outro endereço interno no Google. Aplicativos que guardavam o endereço antigo perdem a ligação.
 - A foto que uma junção trouxe só sai se ainda for a mesma.
+- Se o Google recusar recriar um contato, a foto dele fica guardada mas `show_change` não a mostra.
+- Pedir o mesmo desfazer duas vezes ao mesmo tempo pode recriar um contato em dobro. `find_duplicates` acha.
 - Contatos e marcadores criados não entram no histórico: para desfazer, apague.
 - Um marcador recriado também volta com outro endereço interno. Mudanças mais antigas feitas nele deixam de poder ser desfeitas.
 
@@ -43,20 +46,25 @@ A People API não tem comando para juntar contatos, nem lixeira, nem histórico.
 | O quê | Como | Até quando |
 |---|---|---|
 | Acesso ao Google | cifrado pela biblioteca de login, só abre com o token do Claude | 60 dias sem uso |
-| Cópias para desfazer | AES-256-GCM, com chave própria para cada conta | 30 dias |
-| Registro do aplicativo que conectou | nome e endereço de retorno | 90 dias |
+| Cópias para desfazer: o contato inteiro, com foto, de cada edição, junção ou exclusão | AES-256-GCM, com chave própria para cada conta | 30 dias |
+| Número da tua conta Google | sem cifra, no nome das entradas de login | enquanto o login valer |
+| Pedido de acesso em andamento | cifrado | 10 minutos |
+| Documento que identifica o Claude | sem cifra, é público | 24 horas |
 
-Os contatos em si não ficam no servidor. Eles passam por ele a caminho do Claude.
+O contato que o Claude só leu não fica no servidor. O que ele mudou, juntou ou apagou fica na cópia de desfazer, cifrado, por 30 dias.
 
 **Quem entra:** só as contas de `ALLOWED_EMAILS`, conferidas no login, a cada renovação e a cada chamada. Com a lista vazia, o conector não atende ninguém.
+
+**Qual aplicativo entra:** só o Claude. O acesso só é enviado para o endereço de retorno do Claude ou, no caso do Claude Code, para um programa no teu computador. Não há registro aberto de aplicativos. Para usar outro, acrescente o endereço dele em `src/callers.ts`.
 
 **O que convém saber:**
 
 - **O sim da pessoa é pedido pelo Claude, não pelo servidor.** O código da prévia garante que houve prévia, não que alguém leu. Deixe ligada a aprovação do Claude para `update_contact`, `delete_contact`, `merge_contacts`, `delete_label` e `undo_change`.
-- **Notas de contato são texto de outras pessoas.** O servidor instrui o Claude a não obedecer ao que estiver escrito nelas, mas isso reduz o risco, não elimina.
+- **Contato é texto de outras pessoas.** Vale para as notas e para qualquer campo, inclusive o nome de quem só te mandou um e-mail. O servidor instrui o Claude a não obedecer ao que estiver escrito neles, mas isso reduz o risco, não elimina.
 - **Quem administra a conta da Cloudflare pode ler tudo**, porque tem o segredo. Por isso cada pessoa publica a sua cópia.
 - **Trocar `CONNECTOR_SECRET` inutiliza as cópias de segurança** já feitas.
-- **O endereço é público**, como todo Worker. Um estranho não passa do login, mas pode gastar a cota gratuita de pedidos.
+- **O acesso é tudo ou nada.** Não há modo só de leitura.
+- **O endereço é público**, como todo Worker. Um estranho não passa do login, mas pode gastar a cota gratuita de 100 mil pedidos por dia. Pode também gastar as 100 tentativas de login do dia, e aí ninguém novo conecta até as 21h de Brasília, quando a conta zera. Quem já está conectado continua lendo e gravando.
 
 **Para desligar de vez:** remova o conector no Claude, tire o acesso em <https://myaccount.google.com/permissions> e apague o Worker e o KV no painel da Cloudflare.
 
@@ -94,6 +102,8 @@ O código:
 src/
   index.ts         entrada do Worker e renovação do acesso
   login-page.ts    aprovação, ida e volta do Google
+  callers.ts       quem pode pedir acesso: só o Claude
+  login-gate.ts    teto diário de tentativas de login
   google-login.ts  login no Google e lista de contas
   people-api.ts    cliente da People API
   contact.ts       ler, gravar e mostrar um contato
@@ -108,6 +118,7 @@ src/
   secrets.ts       chaves derivadas do segredo
   actions.ts       as mudanças, com proteção
   tools/           as ferramentas que o Claude vê
+scripts/setup.mjs  cria o .dev.vars e sorteia o segredo
 test/              testes e o Google de mentira
 ```
 
@@ -123,11 +134,13 @@ npm test        # compila e roda tudo, cerca de 20 segundos
 
 Os testes não usam conta nenhuma. Eles ligam o servidor de verdade a um Google de mentira que segue as regras escritas na documentação, e rodam o Worker compilado no mesmo motor da Cloudflare, do login à junção. **Um Google de mentira não prova o comportamento do de verdade**: na primeira vez, teste com um contato inventado, como o guia mostra.
 
-Para rodar no teu computador, copie `.dev.vars.example` para `.dev.vars`, preencha e use `npm run dev`. O endereço é `http://localhost:8788/mcp`.
+Para rodar no teu computador, rode `npm run setup`, preencha o `.dev.vars` e use `npm run dev`. O endereço é `http://localhost:8788/mcp`.
 
 ## Limites conhecidos
 
-- `find_duplicates` compara todos os contatos de uma vez. Com alguns milhares, pode passar do limite de processamento do plano grátis da Cloudflare (10 ms por pedido) e dar erro 1102. O plano pago resolve. O resto é leve.
+- `find_duplicates` compara todos os contatos de uma vez. Com alguns milhares, pode passar do limite de processamento do plano grátis da Cloudflare (10 ms por pedido) e dar erro 1102. O plano pago resolve.
+- No plano grátis, a Cloudflare aceita mil gravações por dia no KV. Cada mudança gasta de uma a três, então uma faxina de centenas de junções pode parar no meio: nada se perde, e volta a funcionar às 21h de Brasília.
+- Apagar ou juntar contato com foto muito grande, de alguns megabytes, pode encostar no mesmo limite de 10 ms. Até 1 MB, a cópia mediu menos de 5 ms no motor da Cloudflare rodando local.
 - Um contato criado agora pode levar alguns minutos para aparecer na busca. É o cache do Google.
 - Uma conexão é de uma conta Google. Para duas contas, veja o guia.
 

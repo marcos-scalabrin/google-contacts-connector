@@ -6,6 +6,9 @@
 	"compatibility_flags": ["global_fetch_strictly_public"],
 	// Sem id de propósito: o primeiro `wrangler deploy` cria o KV na sua conta e escreve o id aqui.
 	"kv_namespaces": [{ "binding": "OAUTH_KV" }],
+	// Conta as tentativas de login do dia.
+	"durable_objects": { "bindings": [{ "name": "LOGIN_GATE", "class_name": "LoginGate" }] },
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["LoginGate"] }],
 	"observability": { "enabled": true },
 	"dev": { "port": 8788 }
 }

@@ -361,14 +361,7 @@ export async function undo(ctx: Context, id: string, force: boolean): Promise<Un
 			result.redo = await restoreFields(ctx, change, force, result.notes);
 			break;
 		case "merge":
-			try {
-				result.redo = await restoreFields(ctx, change, force, result.notes);
-			} catch (err) {
-				// O contato que ficou pode ter sumido depois. Os duplicados voltam mesmo assim.
-				if (!isGone(err)) throw err;
-				result.notes.push("O contato que recebeu os dados não existe mais neste endereço, então só recriei os que tinham sido apagados.");
-			}
-			await restoreDeleted(ctx, change, result);
+			await undoMerge(ctx, change, force, result);
 			break;
 		case "delete":
 			await restoreDeleted(ctx, change, result);
@@ -413,15 +406,34 @@ async function leaveMyContacts(ctx: Context, names: string[], notes: string[]) {
 	});
 }
 
+/**
+ * Primeiro recria os apagados, só depois tira os dados deles do contato que
+ * ficou. Se o Google recusar alguém, os dados continuam à vista em algum lugar.
+ */
+async function undoMerge(ctx: Context, change: Extract<Change, { kind: "merge" }>, force: boolean, result: UndoResult) {
+	try {
+		await planRestore(ctx, change, force);
+	} catch (err) {
+		// O contato que ficou pode ter sumido depois. Os duplicados voltam mesmo assim.
+		if (!isGone(err)) throw err;
+		result.notes.push("O contato que recebeu os dados não existe mais neste endereço, então só recriei os que tinham sido apagados.");
+		await restoreDeleted(ctx, change, result);
+		return;
+	}
+	const restored = await restoreDeleted(ctx, change, result);
+	try {
+		result.redo = await restoreFields(ctx, change, force, result.notes);
+	} catch (err) {
+		const next = await noteProgress(ctx, { ...change, restored });
+		throw new UserError(`Os apagados voltaram, mas o contato que ficou ainda tem os dados deles: ${messageOf(err)} ${next}`);
+	}
+}
+
 class Gone extends UserError {}
 const isGone = (err: unknown) => err instanceof Gone || (err instanceof GoogleError && err.status === 404);
 
-async function restoreFields(
-	ctx: Context,
-	change: Extract<Change, { kind: "edit" | "merge" }>,
-	force: boolean,
-	notes: string[],
-): Promise<string | undefined> {
+/** O que precisa voltar no contato. Só lê: recusa se ele mudou depois. */
+async function planRestore(ctx: Context, change: Extract<Change, { kind: "edit" | "merge" }>, force: boolean) {
 	const now = await readContact(ctx.api, change.contact);
 	if (identity(now).id !== change.contact_id) throw new Gone("Este endereço hoje é de outro contato. Não desfiz nada.");
 
@@ -439,6 +451,16 @@ async function restoreFields(
 			`O contato mudou de novo depois (${touched.join(", ")}). Não desfiz nada. Para voltar assim mesmo e perder a mudança mais nova, use force.`,
 		);
 	}
+	return { now, back };
+}
+
+async function restoreFields(
+	ctx: Context,
+	change: Extract<Change, { kind: "edit" | "merge" }>,
+	force: boolean,
+	notes: string[],
+): Promise<string | undefined> {
+	const { now, back } = await planRestore(ctx, change, force);
 	if (back.memberships) {
 		const still = new Set(items(now, "memberships").map(groupOf));
 		const usable = await usableLabels(ctx, back.memberships, still);
@@ -472,9 +494,20 @@ async function usableLabels(ctx: Context, memberships: Item[], already = new Set
 	});
 }
 
-async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "delete" | "merge" }>, result: UndoResult) {
+/** Anota até onde foi: repetir o desfazer continua daqui, sem criar ninguém em dobro. */
+async function noteProgress(ctx: Context, change: Change): Promise<string> {
+	return ctx.backups.update(change).then(
+		() => "Pode repetir o desfazer, que ele continua daqui.",
+		() => "Não consegui anotar até onde fui: antes de repetir, veja em contacts.google.com quem já voltou.",
+	);
+}
+
+/** Recria quem falta e devolve o endereço antigo de todos os que já voltaram. */
+async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "delete" | "merge" }>, result: UndoResult): Promise<string[]> {
 	const retry = !!change.restored;
 	const done = [...(change.restored ?? [])];
+	const failed: string[] = [];
+	let refused = false;
 	for (const saved of change.deleted) {
 		const { person } = saved;
 		if (done.includes(person.resourceName)) continue;
@@ -483,14 +516,20 @@ async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "del
 			else result.restored.push(await recreate(ctx, saved, retry, result.notes));
 			done.push(person.resourceName);
 		} catch (err) {
-			// Anota até onde foi: repetir o desfazer continua daqui, sem criar ninguém em dobro.
-			const noted = await ctx.backups.update({ ...change, restored: done }).then(() => true, () => false);
-			const next = noted
-				? "Pode repetir o desfazer, que ele continua daqui."
-				: "Não consegui anotar até onde fui: antes de repetir, veja em contacts.google.com quem já voltou.";
-			throw new UserError(`Voltaram ${done.length} de ${change.deleted.length}. ${nameOf(person)} falhou: ${messageOf(err)}. ${next}`);
+			failed.push(`${nameOf(person)} falhou: ${messageOf(err)}.`);
+			// Dado recusado é problema deste contato: os outros ainda podem voltar. O resto (rede, cota) pararia todos.
+			if (!(err instanceof GoogleError && err.status === 400)) break;
+			refused = true;
 		}
 	}
+	if (!failed.length) return done;
+	const next = await noteProgress(ctx, { ...change, restored: done });
+	const way = refused
+		? `O Google não aceitou os dados como estavam. Eles continuam guardados: show_change mostra tudo, para recriar com create_contact.${
+				change.kind === "merge" ? " O contato que ficou não foi mexido e ainda tem o que recebeu na junção." : ""
+			} `
+		: "";
+	throw new UserError(`Voltaram ${done.length} de ${change.deleted.length}. ${failed.join(" ")} ${way}${next}`);
 }
 
 async function exists(ctx: Context, person: Person): Promise<boolean> {
