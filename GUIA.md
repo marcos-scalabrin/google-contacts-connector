@@ -1,0 +1,130 @@
+# Publicar e conectar
+
+Você vai precisar de Node 22.18 ou mais novo, uma conta na Cloudflare (o plano grátis serve para começar) e uma conta Google.
+
+São cinco passos, nesta ordem, porque cada um usa o resultado do anterior.
+
+## 1. Publicar na Cloudflare
+
+Na pasta do projeto:
+
+```bash
+npm install
+npm test
+npx wrangler login
+npx wrangler deploy
+```
+
+O `login` abre o navegador. O `deploy` cria o banco KV sozinho, anota o id dele em `wrangler.jsonc` e mostra o endereço, parecido com:
+
+```
+https://google-contacts-connector.SEU-SUBDOMINIO.workers.dev
+```
+
+Guarde esse endereço numa variável, que os próximos comandos usam:
+
+```bash
+URL=https://google-contacts-connector.SEU-SUBDOMINIO.workers.dev
+curl $URL
+```
+
+A resposta certa agora é `Conector publicado. Falta definir: ...`. Se é a tua primeira vez com Workers, o endereço pode levar uns minutos para responder.
+
+## 2. Criar o app no Google
+
+Tudo em <https://console.cloud.google.com>.
+
+1. **Projeto:** crie um, por exemplo `contatos-claude`.
+2. **People API:** em **APIs e serviços > Biblioteca**, procure `Google People API` e clique em **Ativar**.
+3. **Tela de consentimento:** em **Google Auth Platform**, clique em começar e preencha nome do app e e-mail. Em **Público-alvo**, escolha **Externo**.
+4. **Permissões:** em **Acesso a dados > Adicionar ou remover escopos**, cole no campo de escopos manuais:
+
+   ```
+   openid
+   https://www.googleapis.com/auth/userinfo.email
+   https://www.googleapis.com/auth/contacts
+   https://www.googleapis.com/auth/contacts.other.readonly
+   ```
+
+5. **Quem pode entrar:** em **Público-alvo**, escolha um dos dois:
+   - **Publicar app:** o acesso não vence toda semana. O Google mostra um aviso de app não verificado na hora de conectar. Como o app é teu, siga em **Avançado > Acessar**.
+   - **Deixar em teste:** adicione as contas em **Usuários de teste**. Nesse modo o Google derruba o acesso a cada 7 dias, e você precisa reconectar.
+6. **Cliente:** em **Clientes > Criar cliente**, tipo **Aplicativo da Web**. Em **URIs de redirecionamento autorizados**, ponha o endereço do passo 1 com `/callback` no fim:
+
+   ```
+   https://google-contacts-connector.SEU-SUBDOMINIO.workers.dev/callback
+   ```
+
+   Deixe a janela aberta: o ID e a chave secreta vão no próximo passo.
+
+## 3. Guardar os segredos
+
+```bash
+cp .dev.vars.example .dev.vars
+sed -i "s/^CONNECTOR_SECRET=.*/CONNECTOR_SECRET=$(openssl rand -hex 32)/" .dev.vars
+nano .dev.vars
+```
+
+No editor, preencha:
+
+- `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`, do passo 2;
+- `ALLOWED_EMAILS`, com as contas Google que podem usar o conector, separadas por vírgula.
+
+Envie e confira:
+
+```bash
+npx wrangler secret bulk .dev.vars
+curl -s -o /dev/null -w "%{http_code}\n" $URL/mcp
+```
+
+A resposta certa é `401`: o conector está no ar e pede login. O `.dev.vars` está no `.gitignore`. Não o envie a ninguém.
+
+## 4. Conectar no Claude
+
+1. Em **Configurações**, abra a parte de conectores e escolha adicionar um **conector personalizado**.
+2. Nome: `Contatos do Google`. Endereço: o do passo 1 com `/mcp` no fim. Deixe os campos avançados vazios.
+3. Clique em **Conectar**, aprove na página do conector e entre com a conta Google. **Deixe marcada a caixa que permite ver, editar e excluir contatos.**
+
+Deixe ligada a aprovação do Claude para as ferramentas que mudam ou apagam.
+
+## 5. Testar com um contato inventado
+
+Antes de mexer em contato de verdade, peça ao Claude, um de cada vez:
+
+1. "Cria dois contatos de teste: Teste Um, com o e-mail um@example.com, e Teste Um, com o telefone +55 11 90000-0001."
+2. "Mostra a prévia de juntar os dois."
+3. "Pode juntar."
+4. "Desfaz essa junção."
+5. "Apaga os dois contatos de teste."
+
+Confira em <https://contacts.google.com> depois dos passos 3 e 4. Se algo sair diferente da prévia, pare e veja os logs.
+
+## Duas contas Google
+
+Cada conexão é de uma conta. Ponha as duas em `ALLOWED_EMAILS`, repita o envio dos segredos e adicione o conector outra vez, entrando com a outra conta.
+
+Se o Claude não aceitar o mesmo endereço duas vezes, publique uma segunda cópia com outro nome:
+
+```bash
+npx wrangler deploy --name google-contacts-connector-2
+npx wrangler secret bulk .dev.vars --name google-contacts-connector-2
+```
+
+Depois acrescente o endereço novo, com `/callback`, ao mesmo cliente do Google.
+
+## Se algo der errado
+
+| O que aparece | O que fazer |
+|---|---|
+| `redirect_uri_mismatch` | O endereço no cliente do Google precisa ser igual ao do Worker, com `/callback` no fim. |
+| Faltou a permissão de contatos | Conecte de novo e deixe a caixa de contatos marcada. |
+| Esta conta não pode usar o conector | O e-mail não está em `ALLOWED_EMAILS`. Corrija o `.dev.vars` e envie de novo. |
+| Acesso bloqueado pelo administrador | A conta é de uma empresa que restringe aplicativos. Quem administra o Google Workspace precisa liberar. |
+| Parou depois de uma semana | O app do Google está em teste. Reconecte, ou publique o app no passo 2.5. |
+| Erro 1102 ao procurar duplicados | Limite do plano grátis da Cloudflare. Veja os limites no README. |
+
+Para ver os logs na hora: `npx wrangler tail`.
+
+## Atualizar
+
+Troque os arquivos de `src/` e rode `npm install && npm test && npx wrangler deploy`. Os segredos e o KV continuam os mesmos.

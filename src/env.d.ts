@@ -1,0 +1,9 @@
+/** Segredos definidos com `wrangler secret`. O KV vem de worker-configuration.d.ts. */
+interface Env {
+	GOOGLE_CLIENT_ID: string;
+	GOOGLE_CLIENT_SECRET: string;
+	/** 32 caracteres ou mais. Assina as confirmações e cifra as cópias de segurança. */
+	CONNECTOR_SECRET: string;
+	/** contas Google que podem entrar, separadas por vírgula */
+	ALLOWED_EMAILS: string;
+}

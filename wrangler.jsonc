@@ -1,0 +1,11 @@
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "google-contacts-connector",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"compatibility_flags": ["global_fetch_strictly_public"],
+	// Sem id de propósito: o primeiro `wrangler deploy` cria o KV na sua conta e escreve o id aqui.
+	"kv_namespaces": [{ "binding": "OAUTH_KV" }],
+	"observability": { "enabled": true },
+	"dev": { "port": 8788 }
+}

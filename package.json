@@ -1,0 +1,31 @@
+{
+	"name": "google-contacts-connector",
+	"version": "1.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Conector MCP remoto para os Contatos do Google: ler, criar, editar, juntar duplicados, marcadores e desfazer.",
+	"license": "MIT",
+	"engines": {
+		"node": ">=22.18"
+	},
+	"scripts": {
+		"dev": "wrangler dev",
+		"deploy": "wrangler deploy",
+		"types": "wrangler types",
+		"check": "wrangler types && tsc --noEmit",
+		"test": "npm run build --silent && node --test --test-timeout=60000 \"test/*.test.ts\"",
+		"build": "wrangler deploy --dry-run --outdir dist"
+	},
+	"dependencies": {
+		"@cloudflare/workers-oauth-provider": "1.5.0",
+		"@modelcontextprotocol/server": "2.6.0",
+		"zod": "4.6.7"
+	},
+	"devDependencies": {
+		"@modelcontextprotocol/client": "2.6.0",
+		"@types/node": "^22.0.0",
+		"miniflare": "5.20261217.1",
+		"typescript": "~6.0.3",
+		"wrangler": "^4.176.2"
+	}
+}

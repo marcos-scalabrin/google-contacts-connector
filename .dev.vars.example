@@ -1,0 +1,7 @@
+# Só para rodar no seu computador (npm run dev). Copie para .dev.vars.
+GOOGLE_CLIENT_ID=seu-id.apps.googleusercontent.com
+GOOGLE_CLIENT_SECRET=sua-chave-secreta
+# Gere com: openssl rand -hex 32
+CONNECTOR_SECRET=troque-por-64-caracteres-aleatorios
+# Contas Google que podem usar o conector, separadas por vírgula
+ALLOWED_EMAILS=voce@example.com
