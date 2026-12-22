@@ -1,13 +1,14 @@
 /**
- * Quem pode pedir acesso: só o Claude.
+ * Quem pode receber acesso: só o Claude.
  *
- * O Claude se identifica por um documento publicado em claude.ai e recebe a
- * resposta num endereço fixo; o Claude Code recebe num programa local, em
- * qualquer porta. Fonte: https://claude.com/docs/connectors/building/authentication
+ * O nome que aparece na página é o que o aplicativo quiser. O que não dá para
+ * fingir é o endereço que recebe o acesso, então é ele que decide. O Claude usa
+ * um endereço fixo; o Claude Code, um programa local, em qualquer porta.
+ * Fonte: https://claude.com/docs/connectors/building/authentication
  *
  * Para usar o conector com outro aplicativo, acrescente aqui o endereço dele.
  */
-const CLIENT_HOSTS = ["claude.ai", "claude.com"];
+const HOSTS = ["claude.ai", "claude.com"];
 const RETURNS = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"];
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?\/callback$/;
 
@@ -15,16 +16,10 @@ const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?\/callback$/;
 export const knownReturn = (address: string | null): boolean => !!address && (RETURNS.includes(address) || LOCAL.test(address));
 
 /**
- * Aplicativo que se identifica por endereço faz o Worker buscar esse endereço e
- * guardar o que veio. Só os do Claude passam. Um código comum é de quem se
- * registrou numa versão antiga do conector, e continua valendo.
+ * Documento de aplicativo que vale guardar no KV, para o login funcionar se o
+ * site dele cair. Os de estranhos são lidos e esquecidos: guardar gastaria a cota.
  */
-export function knownClient(id: string | null): boolean {
-	if (!id?.includes(":")) return true;
-	try {
-		const url = new URL(id);
-		return url.protocol === "https:" && !url.port && CLIENT_HOSTS.includes(url.hostname);
-	} catch {
-		return false;
-	}
+export function worthKeeping(id: string): boolean {
+	const url = new URL(id);
+	return url.protocol === "https:" && !url.port && HOSTS.includes(url.hostname);
 }

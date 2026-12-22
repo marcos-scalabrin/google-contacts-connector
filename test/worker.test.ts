@@ -175,27 +175,33 @@ test("do login à junção, e a renovação do acesso", async () => {
 	google.refreshTokens.add("refresh-1");
 });
 
-test("um site estranho não pede acesso, nem com o nome do Claude", async () => {
+test("um site estranho não recebe acesso, nem com o nome do Claude", async () => {
 	const evil = "https://estranho.example/cliente.json";
-	publish(evil, "Claude", ["https://estranho.example/volta", BACK]);
+	const evilBack = "https://estranho.example/volta";
+	publish(evil, "Claude", [evilBack, BACK]);
 	const [before, seen] = [await keys(), fetched.length];
-	for (const [client, back] of [
-		[evil, "https://estranho.example/volta"],
-		[evil, BACK],
-		[CLAUDE, "https://estranho.example/volta"],
-	] as const) {
-		const { page, html, handle } = await openConsent(client, back);
+	for (const client of [evil, CLAUDE]) {
+		const { page, html, handle } = await openConsent(client, evilBack);
 		assert.equal(page.status, 400);
 		assert.equal(page.headers.get("Location"), null, "nem leva a pessoa para o site dele");
 		assert.match(html, /Só o Claude pode pedir acesso/);
 		assert.equal(handle, "");
 	}
-	const asBasic = { Authorization: `Basic ${btoa(`${encodeURIComponent(evil)}:x`)}` };
-	const refresh = { grant_type: "refresh_token", refresh_token: "x" };
-	assert.equal((await call("/token", form({ ...refresh, client_id: evil }))).status, 401);
-	assert.equal((await call("/token", { ...form(refresh), headers: asBasic })).status, 401);
-	assert.equal(fetched.length, seen, "não busca o endereço do estranho");
+	assert.equal(fetched.length, seen, "não busca nada");
 	assert.deepEqual(await keys(), before, "não grava nada");
+});
+
+test("documento de aplicativo estranho não fica no KV", async () => {
+	const before = await keys();
+	for (let i = 0; i < 3; i++) {
+		const client_id = `https://estranho.example/${i}.json`;
+		publish(client_id, "Claude", [BACK]);
+		assert.ok((await call("/token", form({ grant_type: "refresh_token", refresh_token: "x", client_id }))).status >= 400);
+	}
+	assert.deepEqual(await keys(), before);
+	const { html } = await openConsent("https://estranho.example/0.json");
+	assert.match(html, /Publicado por <strong>estranho\.example<.*enviado para <strong>claude\.ai</s);
+	assert.equal((await keys()).length, before.length + 1, "só o pedido em andamento");
 });
 
 test("não há registro aberto, e o Claude sabe como se identificar", async () => {

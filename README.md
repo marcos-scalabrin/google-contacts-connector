@@ -55,7 +55,7 @@ O contato que o Claude só leu não fica no servidor. O que ele mudou, juntou ou
 
 **Quem entra:** só as contas de `ALLOWED_EMAILS`, conferidas no login, a cada renovação e a cada chamada. Com a lista vazia, o conector não atende ninguém.
 
-**Qual aplicativo entra:** só o Claude. O acesso só é enviado para o endereço de retorno do Claude ou, no caso do Claude Code, para um programa no teu computador. Não há registro aberto de aplicativos. Para usar outro, acrescente o endereço dele em `src/callers.ts`.
+**Qual aplicativo entra:** só o Claude. O nome na página de aprovação qualquer um inventa, então o que decide é o destino: o acesso só é enviado para o endereço de retorno do Claude ou, no caso do Claude Code, para um programa no teu computador. Não há registro aberto de aplicativos. Para usar outro, acrescente o endereço dele em `src/callers.ts`.
 
 **O que convém saber:**
 
@@ -64,7 +64,7 @@ O contato que o Claude só leu não fica no servidor. O que ele mudou, juntou ou
 - **Quem administra a conta da Cloudflare pode ler tudo**, porque tem o segredo. Por isso cada pessoa publica a sua cópia.
 - **Trocar `CONNECTOR_SECRET` inutiliza as cópias de segurança** já feitas.
 - **O acesso é tudo ou nada.** Não há modo só de leitura.
-- **O endereço é público**, como todo Worker. Um estranho não passa do login, mas pode gastar a cota gratuita de 100 mil pedidos por dia. Pode também gastar as 100 tentativas de login do dia, e aí ninguém novo conecta até as 21h de Brasília, quando a conta zera. Quem já está conectado continua lendo e gravando.
+- **O endereço é público**, como todo Worker. Um estranho não passa do login, mas pode gastar a cota gratuita de 100 mil pedidos por dia. Pode também gastar as 100 tentativas de login do dia, e aí ninguém novo conecta até as 21h de Brasília, quando a conta zera. Quem já está conectado continua lendo e gravando. E pode fazer o Worker ler uma página pública qualquer, porque é assim que um aplicativo se identifica no protocolo: nada dela é guardado.
 
 **Para desligar de vez:** remova o conector no Claude, tire o acesso em <https://myaccount.google.com/permissions> e apague o Worker e o KV no painel da Cloudflare.
 
@@ -102,7 +102,7 @@ O código:
 src/
   index.ts         entrada do Worker e renovação do acesso
   login-page.ts    aprovação, ida e volta do Google
-  callers.ts       quem pode pedir acesso: só o Claude
+  callers.ts       quem pode receber acesso: só o Claude
   login-gate.ts    teto diário de tentativas de login
   google-login.ts  login no Google e lista de contas
   people-api.ts    cliente da People API

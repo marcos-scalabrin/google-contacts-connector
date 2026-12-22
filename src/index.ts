@@ -9,7 +9,7 @@
 import OAuthProvider, { OAuthError } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Backups } from "./backup.ts";
-import { knownClient } from "./callers.ts";
+import { worthKeeping } from "./callers.ts";
 import { Confirmer } from "./confirm.ts";
 import { GoogleError, messageOf } from "./errors.ts";
 import { type Session, mayEnter, renew } from "./google-login.ts";
@@ -48,8 +48,9 @@ const provider = (origin: string, env: Env) =>
 		defaultHandler: { fetch: (request, env) => loginPages(request, env as AuthEnv) },
 		authorizeEndpoint: "/authorize",
 		tokenEndpoint: "/token",
-		// Sem registro aberto: o Claude se identifica pelo documento que publica em claude.ai.
+		// Sem registro aberto: o Claude se identifica por um documento que ele publica.
 		clientIdMetadataDocumentEnabled: true,
+		clientIdMetadataDocumentFallback: { eligible: worthKeeping },
 		resourceMetadata: { resource: `${origin}/mcp`, resource_name: "Contatos do Google" },
 		// Quem usa continua conectado; parado por 60 dias, sai.
 		refreshTokenTTL: 60 * DAY,
@@ -88,24 +89,10 @@ function setupProblem(env: Env): string | undefined {
 	return missing.length ? `Falta definir: ${missing.join(", ")}` : secretProblem(env.CONNECTOR_SECRET);
 }
 
-/** Pedido de token em nome de um aplicativo que não é o Claude. Barrado antes de o Worker buscar o endereço dele. */
-async function fromStranger(request: Request): Promise<boolean> {
-	if (request.method !== "POST" || new URL(request.url).pathname !== "/token") return false;
-	const basic = /^Basic (.+)$/i.exec(request.headers.get("Authorization") ?? "")?.[1];
-	try {
-		const inHeader = basic ? decodeURIComponent(atob(basic).split(":")[0]!) : null;
-		const inBody = new URLSearchParams(await request.clone().text()).getAll("client_id");
-		return ![inHeader, ...inBody].every(knownClient);
-	} catch {
-		return true;
-	}
-}
-
 export default {
-	async fetch(request, env, ctx) {
+	fetch(request, env, ctx) {
 		const problem = setupProblem(env);
 		if (problem) return new Response(`Conector publicado. ${problem}. Veja o passo 3 do GUIA.md.\n`, { status: 503 });
-		if (await fromStranger(request)) return Response.json({ error: "invalid_client" }, { status: 401 });
 		// O endereço do conector é o do próprio pedido: não há URL para configurar.
 		return provider(new URL(request.url).origin, env).fetch(request, env, ctx);
 	},

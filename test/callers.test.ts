@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { knownClient, knownReturn } from "../src/callers.ts";
+import { knownReturn, worthKeeping } from "../src/callers.ts";
 
 test("o acesso só vai para o Claude ou para este computador", () => {
 	for (const ok of [
@@ -26,15 +26,12 @@ test("o acesso só vai para o Claude ou para este computador", () => {
 	]) assert.ok(!knownReturn(bad), String(bad));
 });
 
-test("aplicativo com endereço próprio só se for do Claude", () => {
-	for (const ok of [null, "aB3dEf", "https://claude.ai/oauth/claude-code-client-metadata"]) assert.ok(knownClient(ok), String(ok));
+test("só guarda documento de aplicativo publicado pelo Claude", () => {
+	assert.ok(worthKeeping("https://claude.ai/oauth/claude-code-client-metadata"));
 	for (const bad of [
 		"https://estranho.example/claude.ai",
 		"https://claude.ai.estranho.example/x",
 		"https://claude.ai@estranho.example/x",
 		"https://claude.ai:8443/x",
-		"http://claude.ai/x",
-		"HTTPS://estranho.example/x",
-		"https:",
-	]) assert.ok(!knownClient(bad), bad);
+	]) assert.ok(!worthKeeping(bad), bad);
 });

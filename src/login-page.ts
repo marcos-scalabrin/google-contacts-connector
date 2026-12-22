@@ -9,7 +9,7 @@ import {
 	type OAuthHelpers,
 	authorizationErrorRedirect,
 } from "@cloudflare/workers-oauth-provider";
-import { knownClient, knownReturn } from "./callers.ts";
+import { knownReturn } from "./callers.ts";
 import { messageOf } from "./errors.ts";
 import { CONTACTS, type Session, authorizeUrl, exchangeCode, mayEnter, whoIs } from "./google-login.ts";
 
@@ -34,9 +34,8 @@ export async function loginPages(request: Request, env: AuthEnv): Promise<Respon
 }
 
 async function askConsent(request: Request, { OAUTH_PROVIDER: oauth, LOGIN_GATE: gate }: AuthEnv) {
-	// Antes de tudo, sem gravar nem buscar nada: o nome na página é o que o aplicativo quiser, o retorno não.
-	const { searchParams } = new URL(request.url);
-	if (!knownReturn(searchParams.get("redirect_uri")) || !knownClient(searchParams.get("client_id"))) {
+	// Os dois vêm antes de tudo, sem gravar nem buscar nada.
+	if (!knownReturn(new URL(request.url).searchParams.get("redirect_uri"))) {
 		return html("Este aplicativo não pode usar o conector", "<p>Só o Claude pode pedir acesso. Se você chegou aqui por um link que recebeu, feche a página.</p>", 400);
 	}
 	if (!(await gate.getByName("logins").enter())) {
