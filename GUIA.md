@@ -150,4 +150,6 @@ Para ver os logs na hora: `npx wrangler tail`.
 
 Os segredos e o KV continuam os mesmos, e quem está conectado continua conectado. Sem o `id`, o deploy pode criar um KV vazio: todos precisariam conectar de novo, e as cópias de desfazer ficariam no antigo.
 
+Para conferir, pergunte ao Claude "qual versão do conector de contatos está rodando?". Se ele ainda não vê uma ferramenta nova, desconecte e conecte de novo.
+
 **Da 1.1 para a 1.2:** o `wrangler.jsonc` ganhou as partes `durable_objects` e `migrations`. Com o arquivo antigo, ninguém novo consegue conectar. Quem conectou na 1.1 e passar mais de 45 dias sem usar pode precisar conectar de novo. Depois de atualizar, faça uma conexão nova para conferir.

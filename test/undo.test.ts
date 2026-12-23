@@ -255,6 +255,52 @@ for (const [moment, when] of [
 	});
 }
 
+/** Quantos contatos estão em cada marcador. */
+const inEach = (google: FakeGoogle, ...groups: string[]) =>
+	groups.map((g) => [...google.contacts.values()].filter((c) => c.fields.memberships!.some((m) => (m.contactGroupMembership as any).contactGroupResourceName === g)).length);
+
+test("repetir o desfazer não confunde o apagado com o que ficou, igual a ele fora um marcador", async () => {
+	const { google, call, merge, refuse } = await setup();
+	const [mine, label] = ["contactGroups/myContacts", google.addGroup("Clientes")];
+	const same = { names: [{ givenName: "Ana" }], phoneNumbers: [{ value: "+55 11 90000-0001" }] };
+	const keep = google.add({ ...same, memberships: [inGroup(mine)] });
+	const dup = google.add({ ...same, memberships: [mine, label].map(inGroup) });
+	const { result } = await merge(keep, dup);
+	google.before = ({ path }) => {
+		if (path === "people:createContact") throw new Error("rede caiu");
+	};
+	await refuse("undo_change", { change_id: result.change_id }, /Voltaram 0 de 1/);
+	google.before = () => {};
+	const { recreated } = await call("undo_change", { change_id: result.change_id });
+	assert.notEqual(recreated[0], keep);
+	assert.equal(google.contacts.size, 2);
+	assert.deepEqual(inEach(google, label), [1], "o marcador voltou com o contato");
+});
+
+test("dois apagados iguais fora o marcador voltam os dois, mesmo caindo entre um e outro", async (t) => {
+	for (const fall of ["resposta de erro", "queda"]) {
+		const { google, call, merge, refuse } = await setup();
+		const [one, two] = [google.addGroup("Um"), google.addGroup("Dois")];
+		const keep = google.add({ names: [{ givenName: "Ana" }] });
+		const same = { names: [{ givenName: "Bia" }], phoneNumbers: [{ value: "+55 11 90000-0001" }] };
+		const [b, c] = [one, two].map((g) => google.add({ ...same, memberships: [inGroup(g!)] }));
+		const { result } = await merge(keep, b!, c!);
+		let creations = 0;
+		const second = (path: string) => path === "people:createContact" && ++creations === 2;
+		if (fall === "queda") await dieAt(t, google, call, second)(result.change_id);
+		else {
+			google.before = ({ path }) => {
+				if (second(path)) throw new Error("rede caiu");
+			};
+			await refuse("undo_change", { change_id: result.change_id }, /Voltaram 1 de 2/);
+			google.before = () => {};
+		}
+		await call("undo_change", { change_id: result.change_id });
+		assert.equal(google.contacts.size, 3, fall);
+		assert.deepEqual(inEach(google, one!, two!), [1, 1], fall);
+	}
+});
+
 test("sem conseguir anotar que começou, o desfazer não recria ninguém", async () => {
 	const { google, storage, call, refuse } = await setup();
 	const name = google.add({ names: [{ givenName: "Ana" }] });

@@ -1,6 +1,6 @@
 {
 	"name": "google-contacts-connector",
-	"version": "1.2.1",
+	"version": "1.3.0",
 	"private": true,
 	"type": "module",
 	"description": "Conector MCP remoto para os Contatos do Google: ler, criar, editar, juntar duplicados, marcadores e desfazer.",

@@ -15,6 +15,7 @@ Servidor MCP remoto que deixa o Claude ler, criar, editar, juntar e apagar os te
 | **Duplicados** | `find_duplicates`, `preview_merge_contacts`, `merge_contacts` |
 | **Marcadores** | `list_labels`, `list_label_contacts`, `create_label`, `rename_label`, `change_label_contacts`, `preview_delete_label`, `delete_label` |
 | **Desfazer** | `list_changes`, `show_change`, `undo_change` |
+| **Versão** | `get_version` |
 
 Coisas para pedir: "acha os contatos repetidos e me mostra os cinco primeiros", "junta esses dois", "a Bia trocou de empresa, agora é diretora na Acme", "quem está no marcador Clientes?", "desfaz a última mudança".
 
@@ -119,6 +120,7 @@ src/
   confirm.ts       código da prévia
   backup.ts        cópias cifradas
   secrets.ts       chaves derivadas do segredo
+  version.ts       a versão no ar, lida do package.json
   actions.ts       as mudanças, com proteção
   tools/           as ferramentas que o Claude vê
 scripts/setup.mjs  cria o .dev.vars e sorteia o segredo

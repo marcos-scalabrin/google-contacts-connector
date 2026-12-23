@@ -1,12 +1,23 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setup } from "./setup.ts";
+
+test("diz a versão que está rodando, a mesma do package.json, e nada mais", async () => {
+	const { client, call, google } = await setup();
+	const written = (file: string) => JSON.parse(readFileSync(file, "utf8"));
+	const { version } = written("package.json");
+	assert.deepEqual(await call("get_version"), { version });
+	assert.equal(client.getServerVersion()?.version, version);
+	assert.equal(written("package-lock.json").version, version);
+	assert.equal(google.calls.length, 0, "nem chama o Google");
+});
 
 test("publica as ferramentas com marcas honestas de risco", async () => {
 	const { client } = await setup();
 	const { tools } = await client.listTools();
 	const by = (test: (a: any) => boolean) => tools.filter((t) => test(t.annotations)).map((t) => t.name).sort();
-	assert.equal(tools.length, 20);
+	assert.equal(tools.length, 21);
 	assert.deepEqual(by((a) => a.destructiveHint), ["delete_contact", "delete_label", "merge_contacts", "undo_change", "update_contact"]);
 	assert.deepEqual(by((a) => !a.readOnlyHint && !a.destructiveHint), [
 		"change_label_contacts",

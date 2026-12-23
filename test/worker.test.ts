@@ -168,6 +168,7 @@ test("do login à junção, e a renovação do acesso", async () => {
 	const renewed = (await (await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })).json()) as typeof tokens;
 	const again = await connect(renewed.access_token);
 	assert.equal((await again("list_contacts")).total, 2);
+	assert.match((await again("get_version")).version, /^\d+\.\d+\.\d+$/); // a versão entrou no pacote compilado
 
 	google.refreshTokens.clear();
 	const revoked = await exchange({ grant_type: "refresh_token", refresh_token: renewed.refresh_token });

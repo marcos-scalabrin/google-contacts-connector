@@ -25,6 +25,8 @@ export type Operation =
 			deleted: Saved[];
 			/** quem já voltou numa tentativa anterior de desfazer. Se existe, houve tentativa */
 			restored?: string[];
+			/** id dos contatos que o desfazer criou no lugar deles */
+			recreated?: string[];
 	  }
 	| {
 			kind: "merge";
@@ -36,6 +38,8 @@ export type Operation =
 			photo_url?: string;
 			deleted: Saved[];
 			restored?: string[];
+			/** id dos contatos que o desfazer criou no lugar deles */
+			recreated?: string[];
 	  }
 	| { kind: "rename_label"; label: string; before: string; after: string }
 	| { kind: "label_members"; label: string; added: string[]; removed: string[] }

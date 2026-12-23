@@ -420,8 +420,8 @@ async function undoMerge(ctx: Context, change: Extract<Change, { kind: "merge" }
 		await restoreDeleted(ctx, change, result);
 		return;
 	}
-	const restored = await restoreDeleted(ctx, change, result);
-	const next = await noteProgress(ctx, { ...change, restored }); // antes de limpar: se cair aqui, ninguém volta em dobro
+	const progress = await restoreDeleted(ctx, change, result);
+	const next = await noteProgress(ctx, { ...change, ...progress }); // antes de limpar: se cair aqui, ninguém volta em dobro
 	try {
 		result.redo = await restoreFields(ctx, change, force, result.notes);
 	} catch (err) {
@@ -502,10 +502,14 @@ async function noteProgress(ctx: Context, change: Change): Promise<string> {
 	);
 }
 
-/** Recria quem falta e devolve o endereço antigo de todos os que já voltaram. */
-async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "delete" | "merge" }>, result: UndoResult): Promise<string[]> {
+type Progress = { restored: string[]; recreated: string[] };
+
+/** Recria quem falta e devolve quem já voltou. */
+async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "delete" | "merge" }>, result: UndoResult): Promise<Progress> {
 	const retry = !!change.restored;
 	const done = [...(change.restored ?? [])];
+	const recreated = [...(change.recreated ?? [])];
+	const keep = change.kind === "merge" ? [change.contact_id] : [];
 	const failed: string[] = [];
 	const refused: string[] = [];
 	if (!retry) await ctx.backups.start({ ...change, restored: [] });
@@ -514,7 +518,12 @@ async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "del
 		if (done.includes(person.resourceName)) continue;
 		try {
 			if (await exists(ctx, person)) result.notes.push(`${nameOf(person)} ainda existe, não precisei recriar.`);
-			else result.restored.push(await recreate(ctx, saved, retry, result.notes));
+			else {
+				// Quem ficou na junção e quem já voltou no lugar de outro podem ser iguais a este, mas não são ele.
+				const { name, id } = await recreate(ctx, saved, retry ? new Set([...keep, ...recreated]) : undefined, result.notes);
+				result.restored.push(name);
+				recreated.push(id);
+			}
 			done.push(person.resourceName);
 		} catch (err) {
 			failed.push(`${nameOf(person)} falhou: ${messageOf(err)}.`);
@@ -523,8 +532,8 @@ async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "del
 			refused.push(nameOf(person));
 		}
 	}
-	if (!failed.length) return done;
-	const next = await noteProgress(ctx, { ...change, restored: done });
+	if (!failed.length) return { restored: done, recreated };
+	const next = await noteProgress(ctx, { ...change, restored: done, recreated });
 	const parts = [`Voltaram ${done.length} de ${change.deleted.length}.`, ...failed];
 	if (change.kind === "merge") parts.push("O contato que ficou não foi mexido e ainda tem o que recebeu na junção.");
 	if (refused.length) {
@@ -546,15 +555,22 @@ async function exists(ctx: Context, person: Person): Promise<boolean> {
 	}
 }
 
-/** Um contato recém-criado idêntico a este. */
-async function recentTwin(api: PeopleApi, fields: Fields): Promise<string | undefined> {
+/** O id do contato, sem reclamar se a pessoa reúne mais de um. */
+const idOf = (person: Person) => person.metadata?.sources?.find((s) => s.type === "CONTACT")?.id ?? person.resourceName;
+
+/** Um contato recente idêntico a este, fora os que já se sabe que são outros. */
+async function recentTwin(api: PeopleApi, fields: Fields, others: Set<string>): Promise<Person | undefined> {
 	const same = (person: Person) =>
+		!others.has(idOf(person)) &&
 		FIELDS.every((f) => f === "memberships" || sameList(f, writableItems(person, f), fields[f] ?? []));
-	return (await recentContacts(api, 20)).find(same)?.resourceName;
+	return (await recentContacts(api, 20)).find(same);
 }
 
-/** O contato volta com todos os dados, mas com endereço novo: o Google não devolve o antigo. */
-async function recreate(ctx: Context, { person, photo }: Saved, retry: boolean, notes: string[]): Promise<string> {
+/**
+ * O contato volta com todos os dados, mas com endereço novo: o Google não devolve o antigo.
+ * `others` só vem numa repetição: são os contatos que não podem ser confundidos com este.
+ */
+async function recreate(ctx: Context, { person, photo }: Saved, others: Set<string> | undefined, notes: string[]) {
 	const fields: Fields = {};
 	for (const field of FIELDS) {
 		const list = writableItems(person, field);
@@ -569,8 +585,8 @@ async function recreate(ctx: Context, { person, photo }: Saved, retry: boolean, 
 	}
 
 	// Na tentativa anterior a conexão pode ter caído depois de o Google criar o contato.
-	const twin = retry ? await recentTwin(ctx.api, fields) : undefined;
-	const name = twin ?? (await createContact(ctx.api, fields)).resourceName;
+	const back = (others && (await recentTwin(ctx.api, fields, others))) ?? (await createContact(ctx.api, fields));
+	const name = back.resourceName;
 	if (photo) await setPhoto(ctx.api, name, photo).catch(() => notes.push(`${nameOf(person)}: a foto não voltou.`));
-	return name;
+	return { name, id: idOf(back) };
 }
