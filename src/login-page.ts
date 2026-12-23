@@ -12,6 +12,7 @@ import {
 import { knownReturn } from "./callers.ts";
 import { messageOf } from "./errors.ts";
 import { CONTACTS, type Session, authorizeUrl, exchangeCode, mayEnter, whoIs } from "./google-login.ts";
+import { VERSION } from "./version.ts";
 
 export type AuthEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
 
@@ -104,6 +105,7 @@ async function backFromGoogle(request: Request, env: AuthEnv) {
 		refreshToken: tokens.refresh_token,
 		expiresAt: Date.now() + tokens.expires_in * 1000,
 		scopes,
+		connectedWith: VERSION,
 	};
 	const { redirectTo } = await oauth.completeAuthorization({
 		request: wanted,

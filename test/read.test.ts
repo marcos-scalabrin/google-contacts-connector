@@ -3,14 +3,17 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { setup } from "./setup.ts";
 
-test("diz a versão que está rodando, a mesma do package.json, e nada mais", async () => {
+test("a versão é a mesma em todo lugar, e a resposta não traz nada da conta", async () => {
 	const { client, call, google } = await setup();
 	const written = (file: string) => JSON.parse(readFileSync(file, "utf8"));
 	const { version } = written("package.json");
-	assert.deepEqual(await call("get_version"), { version });
+	const answer = await call("get_version");
+	assert.equal(answer.running, version);
+	assert.doesNotMatch(JSON.stringify(answer), /conta-1|@/);
 	assert.equal(client.getServerVersion()?.version, version);
 	assert.equal(written("package-lock.json").version, version);
 	assert.equal(google.calls.length, 0, "nem chama o Google");
+	assert.equal(client.getServerCapabilities()?.tools?.listChanged, false, "não promete um aviso que não tem como mandar");
 });
 
 test("publica as ferramentas com marcas honestas de risco", async () => {

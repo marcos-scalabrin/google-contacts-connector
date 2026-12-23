@@ -40,6 +40,12 @@ A People API não tem comando para juntar contatos, nem lixeira, nem histórico.
 - Contatos e marcadores criados não entram no histórico: para desfazer, apague.
 - Um marcador recriado também volta com outro endereço interno. Mudanças mais antigas feitas nele deixam de poder ser desfeitas.
 
+## Quando sai uma versão nova
+
+Publicada a versão nova, as correções valem na hora para todo mundo. O que pode ficar para trás é a lista de ferramentas que o Claude guardou quando você conectou.
+
+Por isso a conexão lembra a versão em que foi feita. Se as ferramentas mudaram desde então, a primeira resposta traz um aviso curto: o que é novo, se o que você já usava mudou, e se vale reconectar. O aviso pode voltar de vez em quando, porque fica só na memória do servidor, sem gastar gravação. Para saber na hora, pergunte "qual versão do conector está rodando?".
+
 ## Segurança
 
 **O que fica guardado, tudo no KV da tua conta da Cloudflare:**
@@ -48,6 +54,7 @@ A People API não tem comando para juntar contatos, nem lixeira, nem histórico.
 |---|---|---|
 | Acesso ao Google | cifrado pela biblioteca de login, só abre com o token do Claude | 60 dias sem uso |
 | Cópias para desfazer: o contato inteiro, com foto, de cada edição, junção ou exclusão | AES-256-GCM, com chave própria para cada conta | 30 dias |
+| Versão do conector em que você conectou | cifrada, junto com o acesso ao Google | 60 dias sem uso |
 | Número da tua conta Google | sem cifra, no nome das entradas de login | enquanto o login valer |
 | Pedido de acesso em andamento | cifrado | 10 minutos |
 | Documento que identifica o Claude | sem cifra, é público | 24 horas |
@@ -121,6 +128,7 @@ src/
   backup.ts        cópias cifradas
   secrets.ts       chaves derivadas do segredo
   version.ts       a versão no ar, lida do package.json
+  releases.ts      o que cada versão mudou nas ferramentas
   actions.ts       as mudanças, com proteção
   tools/           as ferramentas que o Claude vê
 scripts/setup.mjs  cria o .dev.vars e sorteia o segredo
@@ -138,6 +146,8 @@ npm test        # compila e roda tudo, cerca de 20 segundos
 ```
 
 Os testes não usam conta nenhuma. Eles ligam o servidor de verdade a um Google de mentira que segue as regras escritas na documentação, e rodam o Worker compilado no mesmo motor da Cloudflare, do login à junção. **Um Google de mentira não prova o comportamento do de verdade**: na primeira vez, teste com um contato inventado, como o guia mostra.
+
+Ao lançar uma versão, mude o número no `package.json` (`npm version`) e acrescente a linha dela em `src/releases.ts` e em `test/tool-history.json`. Um teste falha se a lista não bater com as ferramentas publicadas.
 
 Para rodar no teu computador, rode `npm run setup`, preencha o `.dev.vars` e use `npm run dev`. O endereço é `http://localhost:8788/mcp`.
 

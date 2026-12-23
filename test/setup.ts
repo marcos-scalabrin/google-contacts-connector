@@ -7,6 +7,7 @@ import { Confirmer } from "../src/confirm.ts";
 import type { Session } from "../src/google-login.ts";
 import { PeopleApi } from "../src/people-api.ts";
 import { createServer } from "../src/server.ts";
+import { VERSION } from "../src/version.ts";
 import { FakeGoogle } from "./fake-google.ts";
 
 export const SECRET = "segredo-de-teste-com-mais-de-32-caracteres";
@@ -30,7 +31,12 @@ export class MemoryStorage implements Storage {
 	}
 }
 
-export async function setup(account = "conta-1", storage = new MemoryStorage(), google = new FakeGoogle()) {
+export async function setup(
+	account = "conta-1",
+	storage = new MemoryStorage(),
+	google = new FakeGoogle(),
+	connectedWith: string | undefined = VERSION,
+) {
 	globalThis.fetch = google.fetch as typeof fetch;
 	const session: Session = {
 		account,
@@ -43,7 +49,9 @@ export async function setup(account = "conta-1", storage = new MemoryStorage(), 
 	const handler = createMcpHandler(() =>
 		createServer({
 			api: new PeopleApi(session, { clientId: "id", clientSecret: "secret" }),
+			account,
 			email: session.email,
+			connectedWith: connectedWith || undefined, // "" faz o papel da conexão antiga
 			scopes: session.scopes,
 			backups: new Backups(storage, SECRET, account),
 			confirmer: new Confirmer(SECRET, account),

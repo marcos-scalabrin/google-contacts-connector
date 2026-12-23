@@ -4,6 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { createHash, createSign, generateKeyPairSync } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -22,10 +23,10 @@ const publish = (client_id: string, client_name: string, redirect_uris: string[]
 	documents.set(client_id, { client_id, client_name, redirect_uris, token_endpoint_auth_method: "none" });
 publish(CLAUDE, "Claude", [BACK]);
 
-const start = (allowed: string, secret = SECRET) =>
+const start = (allowed: string, secret = SECRET, script = readFileSync("dist/index.js", "utf8")) =>
 	new Miniflare(convertV4MiniflareOptions({
 		modules: true,
-		scriptPath: "dist/index.js",
+		script,
 		compatibilityDate: "2026-12-01",
 		compatibilityFlags: ["global_fetch_strictly_public"],
 		kvNamespaces: ["OAUTH_KV"],
@@ -80,6 +81,34 @@ async function toGoogle(client_id = CLAUDE) {
 	const location = new URL(approved.headers.get("Location")!);
 	return { ...consent, location, state: location.searchParams.get("state")!, cookie: cookiesOf(approved) };
 }
+
+/** Troca o Worker no ar e mantém o KV, como um deploy. */
+async function redeploy(next: Miniflare) {
+	const old = await kv();
+	const saved = await Promise.all(
+		((await old.list()).keys as { name: string }[]).map(async ({ name }) => [name, await old.getWithMetadata(name)] as const),
+	);
+	await worker.dispose();
+	worker = next;
+	const fresh = await kv();
+	for (const [name, { value, metadata }] of saved) await fresh.put(name, value, { metadata });
+}
+/** Usa as ferramentas com um token, pelo protocolo de verdade. */
+const connect = async (token: string) => {
+	const client = new Client({ name: "teste", version: "1" });
+	await client.connect(
+		new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+			fetch: (to, init) =>
+				call(String(to), { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), Authorization: `Bearer ${token}` } }),
+		}),
+	);
+	return async (name: string, args: Record<string, unknown> = {}) => {
+		const result = await client.callTool({ name, arguments: args });
+		const text = (result.content as { text: string }[])[0]!.text;
+		assert.ok(!result.isError, text);
+		return JSON.parse(text);
+	};
+};
 
 test("sem login, /mcp responde 401 e diz onde entrar", async () => {
 	const response = await call("/mcp", { method: "POST", body: "{}" });
@@ -137,21 +166,6 @@ test("do login à junção, e a renovação do acesso", async () => {
 	).json()) as { access_token: string; refresh_token: string; expires_in: number };
 	assert.ok(tokens.expires_in < 3600 && tokens.expires_in > 3000, "vence antes do token do Google");
 
-	const connect = async (token: string) => {
-		const client = new Client({ name: "teste", version: "1" });
-		await client.connect(
-			new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
-				fetch: (to, init) =>
-					call(String(to), { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), Authorization: `Bearer ${token}` } }),
-			}),
-		);
-		return async (name: string, args: Record<string, unknown> = {}) => {
-			const result = await client.callTool({ name, arguments: args });
-			const text = (result.content as { text: string }[])[0]!.text;
-			assert.ok(!result.isError, text);
-			return JSON.parse(text);
-		};
-	};
 	const use = await connect(tokens.access_token);
 	const [a, b] = [
 		await use("create_contact", { given_name: "Ana", emails: [{ value: "a@x.example" }] }),
@@ -168,7 +182,9 @@ test("do login à junção, e a renovação do acesso", async () => {
 	const renewed = (await (await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })).json()) as typeof tokens;
 	const again = await connect(renewed.access_token);
 	assert.equal((await again("list_contacts")).total, 2);
-	assert.match((await again("get_version")).version, /^\d+\.\d+\.\d+$/); // a versão entrou no pacote compilado
+	const { running, connected_with, up_to_date } = await again("get_version");
+	assert.match(running, /^\d+\.\d+\.\d+$/);
+	assert.deepEqual([connected_with, up_to_date], [running, true], "a renovação guarda a versão da conexão");
 
 	google.refreshTokens.clear();
 	const revoked = await exchange({ grant_type: "refresh_token", refresh_token: renewed.refresh_token });
@@ -315,6 +331,30 @@ test("o conector não atende com o segredo de exemplo nem com um curto", async (
 	worker = start("ana@example.com, outra@example.com");
 });
 
+test("sai versão nova: a conexão lembra a versão em que foi feita, e a pessoa fica sabendo", async () => {
+	const { state, cookie } = await toGoogle();
+	const back = await call(`/callback?code=codigo&state=${state}`, { headers: { Cookie: cookie } });
+	const code = new URL(back.headers.get("Location")!).searchParams.get("code")!;
+	const exchange = async (data: Record<string, string>) =>
+		(await (await call("/token", form({ client_id: CLAUDE, resource: `${ORIGIN}/mcp`, ...data }))).json()) as { access_token: string; refresh_token: string };
+	const first = await exchange({ grant_type: "authorization_code", code, redirect_uri: BACK, code_verifier: verifier });
+	const { running } = await (await connect(first.access_token))("get_version");
+
+	// O mesmo código, publicado como 99.0.0 com uma ferramenta a mais.
+	const next = readFileSync("dist/index.js", "utf8")
+		.replace(/(name: "google-contacts-connector",\s*version: )"[^"]+"/, '$1"99.0.0"')
+		.replace(/(\{ version: "[^"]+"[^}]*\})(\s*\];)/, '$1, { version: "99.0.0", added: ["ferramenta_nova"] }$2');
+	await redeploy(start("ana@example.com, outra@example.com", SECRET, next));
+	const renewed = await exchange({ grant_type: "refresh_token", refresh_token: first.refresh_token });
+	const again = await exchange({ grant_type: "refresh_token", refresh_token: renewed.refresh_token });
+	const use = await connect(again.access_token);
+	const answer = await use("get_version");
+	assert.deepEqual([answer.running, answer.connected_with, answer.new_tools], ["99.0.0", running, ["ferramenta_nova"]]);
+	assert.match((await use("list_contacts")).connector_update, /atualizado para a 99\.0\.0.*Novas: ferramenta_nova/);
+	assert.equal((await use("list_contacts")).connector_update, undefined);
+	await redeploy(start("ana@example.com, outra@example.com"));
+});
+
 test("tirar a conta da lista corta quem já estava conectado", async () => {
 	const { client_id, state, cookie } = await toGoogle();
 	const back = await call(`/callback?code=codigo&state=${state}`, { headers: { Cookie: cookie } });
@@ -323,15 +363,7 @@ test("tirar a conta da lista corta quem já estava conectado", async () => {
 	const tokens = (await (
 		await exchange({ grant_type: "authorization_code", code, redirect_uri: BACK, code_verifier: verifier })
 	).json()) as { access_token: string; refresh_token: string };
-	// Mesmo KV, outra lista.
-	const old = await kv();
-	const saved = await Promise.all(
-		((await old.list()).keys as { name: string }[]).map(async ({ name }) => [name, await old.getWithMetadata(name)] as const),
-	);
-	await worker.dispose();
-	worker = start("outra@example.com");
-	const fresh = await kv();
-	for (const [name, { value, metadata }] of saved) await fresh.put(name, value, { metadata });
+	await redeploy(start("outra@example.com"));
 
 	const denied = await call("/mcp", {
 		method: "POST",

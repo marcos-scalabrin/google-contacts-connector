@@ -32,7 +32,9 @@ async function mcp(request: Request, env: Env, ctx: ExecutionContext): Promise<R
 	const handler = createMcpHandler(() =>
 		createServer({
 			api: new PeopleApi(session, app(env)),
+			account: session.account,
 			email: session.email,
+			connectedWith: session.connectedWith,
 			scopes: session.scopes,
 			backups: new Backups(env.OAUTH_KV, env.CONNECTOR_SECRET, session.account),
 			confirmer: new Confirmer(env.CONNECTOR_SECRET, session.account),

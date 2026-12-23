@@ -27,7 +27,10 @@ import { downloadPhoto, photoUrl, removePhoto, setPhoto } from "./photo.ts";
 
 export type Context = {
 	api: PeopleApi;
+	account: string;
 	email: string;
+	/** versão do conector em que a pessoa conectou */
+	connectedWith: string | undefined;
 	scopes: string[];
 	backups: Backups;
 	confirmer: Confirmer;

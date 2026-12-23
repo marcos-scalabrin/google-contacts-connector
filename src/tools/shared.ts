@@ -2,6 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { Context } from "../actions.ts";
 import { explain } from "../errors.ts";
+import { notice } from "../releases.ts";
 
 export type Register = (server: McpServer, ctx: Context) => void;
 
@@ -25,7 +26,8 @@ export const contact = z
 /** Toda resposta diz de qual conta é: quem tem duas conexões não se confunde. */
 export async function reply(ctx: Context, run: () => Promise<Record<string, unknown>>) {
 	try {
-		const text = JSON.stringify({ account: ctx.email, ...(await run()) }, null, 1);
+		const result = await run();
+		const text = JSON.stringify({ account: ctx.email, ...result, connector_update: notice(ctx) }, null, 1);
 		return { content: [{ type: "text" as const, text }] };
 	} catch (err) {
 		return { content: [{ type: "text" as const, text: explain(err) }], isError: true };
