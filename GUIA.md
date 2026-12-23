@@ -99,6 +99,31 @@ Antes de mexer em contato de verdade, peça ao Claude, um de cada vez:
 
 Confira em <https://contacts.google.com> depois dos passos 3 e 4. Se algo sair diferente da prévia, pare e veja os logs.
 
+## Outros aplicativos
+
+Só o Claude entra, até você liberar outro. **O aplicativo liberado pode ler, editar e apagar os contatos**, igual ao Claude.
+
+1. No `.dev.vars`, acrescente os nomes, separados por vírgula:
+
+   ```
+   ALLOWED_APPS=cursor, chatgpt
+   ```
+
+   Os nomes são `cursor` (ou `grok`, que é a mesma liberação), `chatgpt`, `codex`, `antigravity` e `hermes`. O Claude não precisa entrar na lista.
+2. Envie, e confira se nenhum nome saiu errado:
+
+   ```bash
+   npx wrangler secret bulk .dev.vars
+   curl -s $URL | grep ALLOWED_APPS
+   ```
+
+   O `curl` não deve mostrar nada. Se um nome estiver errado, ele diz qual. Vale na hora, sem novo deploy.
+3. No aplicativo, adicione um servidor MCP remoto com o mesmo endereço do passo 4, com `/mcp` no fim, e deixe vazios os campos de ID e segredo de cliente. No Hermes Agent, use `auth: oauth` e conecte pelo terminal, no mesmo computador do navegador, com `hermes mcp login`.
+
+Para tirar um aplicativo, apague o nome e envie de novo. O acesso dele para na chamada seguinte. Para tirar todos, deixe a linha `ALLOWED_APPS=claude`: apagar a linha do arquivo não apaga o que já foi enviado.
+
+**Acrescentar um que não está na lista:** ele precisa se identificar por um documento público (CIMD, *Client ID Metadata Document*). Ache na documentação oficial dele o endereço do documento e os endereços de retorno, abra o documento e confira se os dois batem. Depois acrescente uma entrada em `APPS`, em `src/callers.ts`, e uma em `OTHERS`, em `test/worker.test.ts`, rode `npm test` e publique. Não copie o endereço da tela de erro nem de um link que você recebeu: é o que um estranho controlaria.
+
 ## Duas contas Google
 
 Cada conexão é de uma conta. Ponha as duas em `ALLOWED_EMAILS`, repita o envio dos segredos e adicione o conector outra vez, entrando com a outra conta.
@@ -120,7 +145,7 @@ Depois acrescente o endereço novo, com `/callback`, ao mesmo cliente do Google.
 | Faltou a permissão de contatos | Conecte de novo e deixe a caixa de contatos marcada. |
 | Esta conta não pode usar o conector | O e-mail não está em `ALLOWED_EMAILS`. Corrija o `.dev.vars` e envie de novo. |
 | Acesso bloqueado pelo administrador | A conta é de uma empresa que restringe aplicativos. Quem administra o Google Workspace precisa liberar. |
-| Este aplicativo não pode usar o conector | O pedido não veio do Claude. Conecte pelas configurações do Claude, não por um link que você recebeu. |
+| Este aplicativo não pode usar o conector | O pedido não veio do Claude nem de um aplicativo liberado. Se foi você que começou, veja Outros aplicativos, acima. Se veio de um link que você recebeu, feche. |
 | Muitas tentativas de conexão hoje | O teto diário de logins foi atingido. Tente depois das 21h de Brasília. |
 | `CONNECTOR_SECRET` ainda é o valor de exemplo, ou é curto | Rode `npm run setup` e envie os segredos de novo. As cópias de desfazer feitas com o segredo antigo deixam de abrir. |
 | Conector atualizado pela metade | Falta o `wrangler.jsonc` novo. Veja Atualizar, abaixo. |
@@ -153,3 +178,5 @@ Os segredos e o KV continuam os mesmos, e quem está conectado continua conectad
 Para conferir, pergunte ao Claude "qual versão do conector de contatos está rodando?". A resposta diz também em qual versão você conectou e o que mudou. Se uma ferramenta nova não aparecer, desconecte e conecte de novo.
 
 **Da 1.1 para a 1.2:** o `wrangler.jsonc` ganhou as partes `durable_objects` e `migrations`. Com o arquivo antigo, ninguém novo consegue conectar. Quem conectou na 1.1 e passar mais de 45 dias sem usar pode precisar conectar de novo. Depois de atualizar, faça uma conexão nova para conferir.
+
+**Da 1.3 para a 1.4:** não há nada para configurar, e quem está conectado continua. Mudou uma coisa: antes, qualquer programa deste computador podia pedir acesso; agora, só o Claude Code e os que estiverem em `ALLOWED_APPS`. Se você usa o Cursor no computador, o Codex ou o Hermes Agent, libere o nome antes de conectar de novo.

@@ -23,7 +23,7 @@ const publish = (client_id: string, client_name: string, redirect_uris: string[]
 	documents.set(client_id, { client_id, client_name, redirect_uris, token_endpoint_auth_method: "none" });
 publish(CLAUDE, "Claude", [BACK]);
 
-const start = (allowed: string, secret = SECRET, script = readFileSync("dist/index.js", "utf8")) =>
+const start = (allowed: string, secret = SECRET, script = readFileSync("dist/index.js", "utf8"), apps?: string) =>
 	new Miniflare(convertV4MiniflareOptions({
 		modules: true,
 		script,
@@ -36,6 +36,7 @@ const start = (allowed: string, secret = SECRET, script = readFileSync("dist/ind
 			GOOGLE_CLIENT_SECRET: "segredo-do-google",
 			CONNECTOR_SECRET: secret,
 			ALLOWED_EMAILS: allowed,
+			...(apps === undefined ? {} : { ALLOWED_APPS: apps }),
 		},
 		outboundService: async (request: any) => {
 			const document = documents.get(request.url);
@@ -75,8 +76,8 @@ async function openConsent(client_id = CLAUDE, redirect_uri = BACK) {
 	const html = await page.text();
 	return { client_id, page, html, cookie: cookiesOf(page), handle: /name="handle" value="([^"]+)"/.exec(html)?.[1] ?? "" };
 }
-async function toGoogle(client_id = CLAUDE) {
-	const consent = await openConsent(client_id);
+async function toGoogle(client_id = CLAUDE, redirect_uri = BACK) {
+	const consent = await openConsent(client_id, redirect_uri);
 	const approved = await call("/authorize", { ...form({ handle: consent.handle, decision: "allow" }), headers: { Cookie: consent.cookie } });
 	const location = new URL(approved.headers.get("Location")!);
 	return { ...consent, location, state: location.searchParams.get("state")!, cookie: cookiesOf(approved) };
@@ -201,7 +202,7 @@ test("um site estranho não recebe acesso, nem com o nome do Claude", async () =
 		const { page, html, handle } = await openConsent(client, evilBack);
 		assert.equal(page.status, 400);
 		assert.equal(page.headers.get("Location"), null, "nem leva a pessoa para o site dele");
-		assert.match(html, /Só o Claude pode pedir acesso/);
+		assert.match(html, /não conhece este aplicativo/);
 		assert.equal(handle, "");
 	}
 	assert.equal(fetched.length, seen, "não busca nada");
@@ -263,7 +264,11 @@ test("não há registro aberto, e o Claude sabe como se identificar", async () =
 	const metadata = (await (await call("/.well-known/oauth-authorization-server")).json()) as Record<string, unknown>;
 	assert.equal(metadata.registration_endpoint, undefined);
 	assert.equal(metadata.client_id_metadata_document_supported, true);
-	assert.ok((metadata.token_endpoint_auth_methods_supported as string[]).includes("none"));
+	assert.deepEqual(metadata.token_endpoint_auth_methods_supported, ["none"]);
+	// O ChatGPT escolhe pelo anúncio: se visse a opção de assinar, assinaria, e o conector recusa.
+	assert.doesNotMatch(JSON.stringify(metadata), /private_key_jwt|signing_alg/);
+	// Com isto, o ChatGPT e o Codex usam o endereço de retorno fixo, que é o da lista.
+	assert.equal(metadata.authorization_response_iss_parameter_supported, true);
 });
 
 test("o Claude Code recebe o acesso em qualquer porta deste computador", async () => {
@@ -373,6 +378,95 @@ test("tirar a conta da lista corta quem já estava conectado", async () => {
 	assert.equal(denied.status, 403);
 	const refreshed = await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token });
 	assert.equal(((await refreshed.json()) as { error: string }).error, "invalid_grant");
+});
+
+/** O caminho de um aplicativo, da página de acesso ao token, como ele mesmo faria. */
+async function enter(client_id: string, back: string) {
+	const { html, state, cookie } = await toGoogle(client_id, back);
+	const returned = await call(`/callback?code=codigo&state=${state}`, { headers: { Cookie: cookie } });
+	const to = new URL(returned.headers.get("Location")!);
+	assert.equal(to.origin + to.pathname, back);
+	assert.equal(to.searchParams.get("iss"), ORIGIN, "o ChatGPT e o Codex recusam a volta sem o emissor");
+	const exchange = (data: Record<string, string>) => call("/token", form({ client_id, resource: `${ORIGIN}/mcp`, ...data }));
+	const first = await exchange({ grant_type: "authorization_code", code: to.searchParams.get("code")!, redirect_uri: back, code_verifier: verifier });
+	assert.equal(first.status, 200);
+	const tokens = (await first.json()) as { access_token: string; refresh_token: string };
+	return { html, tokens, renew: (refresh_token: string) => exchange({ grant_type: "refresh_token", refresh_token }) };
+}
+
+/** Os documentos, como cada aplicativo publica. O do ChatGPT prefere assinar. */
+const OTHERS = [
+	{ name: "grok", app: "Cursor", client: "https://cursor.com/oauth/mcp-client.json", back: "https://grok.com/connectors-oauth-exchange-code/" },
+	{ name: "cursor", app: "Cursor", client: "https://cursor.com/oauth/mcp-client.json", back: "https://www.cursor.com/agents/mcp/oauth/callback" },
+	{ name: "cursor", app: "Cursor", client: "https://cursor.com/oauth/mcp-client.json", back: "http://localhost:8787/callback" },
+	{ name: "chatgpt", app: "ChatGPT", client: "https://chatgpt.com/oauth/client.json", back: "https://chatgpt.com/connector_platform_oauth_redirect" },
+	{ name: "codex", app: "Codex", client: "https://chatgpt.com/oauth/codex/client.json", back: "http://127.0.0.1:50123/callback" },
+	{ name: "antigravity", app: "Google Antigravity", client: "https://antigravity.google/oauth/client-metadata.json", back: "https://antigravity.google/oauth-callback" },
+	{ name: "hermes", app: "Hermes Agent", client: "https://hermesagent.com/oauth/client-metadata.json", back: "http://127.0.0.1:27890/callback" },
+];
+const publishOthers = () => {
+	for (const { app, client } of OTHERS) publish(client, app, OTHERS.filter((o) => o.client === client).map((o) => o.back.replace(":50123", "")));
+	documents.set("https://chatgpt.com/oauth/client.json", {
+		...documents.get("https://chatgpt.com/oauth/client.json"),
+		token_endpoint_auth_method: "private_key_jwt",
+		token_endpoint_auth_methods_supported: ["none", "private_key_jwt"],
+		token_endpoint_auth_signing_alg: "RS256",
+		jwks_uri: "https://chatgpt.com/oauth/jwks.json",
+	});
+};
+
+test("sem ALLOWED_APPS, nenhum outro aplicativo entra, e a página diz como liberar", async () => {
+	publishOthers();
+	await redeploy(start("ana@example.com, outra@example.com"));
+	const [before, seen] = [await keys(), fetched.length];
+	for (const { client, back } of OTHERS) {
+		const { page, html, handle } = await openConsent(client, back);
+		assert.deepEqual([page.status, page.headers.get("Location"), handle], [400, null, ""], back);
+		assert.match(html, /link que recebeu, feche a página.*pode liberar com o nome <code>\w+<\/code> em <code>ALLOWED_APPS/s);
+	}
+	assert.deepEqual([await keys(), fetched.length], [before, seen], "não grava nem busca nada");
+});
+
+for (const { name, app, client, back } of OTHERS) {
+	test(`com ${name} em ALLOWED_APPS, ele conecta por ${new URL(back).host}, usa e renova`, async () => {
+		publishOthers();
+		await redeploy(start("ana@example.com, outra@example.com", SECRET, undefined, name));
+		const { html, tokens, renew } = await enter(client, back);
+		assert.match(html, new RegExp(`<strong>${app}</strong> quer usar.*juntar e apagar contatos.*depende dele`, "s"));
+		assert.ok((await (await connect(tokens.access_token))("list_contacts")).contacts);
+		assert.equal((await renew(tokens.refresh_token)).status, 200);
+		// Os outros continuam de fora.
+		const other = OTHERS.find((o) => o.client !== client)!;
+		assert.equal((await openConsent(other.client, other.back)).page.status, 400);
+		// O par é inteiro: o documento certo com o retorno de outro site, ou o contrário, não passa.
+		assert.equal((await openConsent(client, other.back)).page.status, 400);
+		assert.equal((await openConsent("https://estranho.example/c.json", back)).page.status, 400);
+	});
+}
+
+test("tirar o aplicativo da lista corta o acesso dele, e o Claude continua", async () => {
+	publishOthers();
+	const [grok] = OTHERS;
+	await redeploy(start("ana@example.com, outra@example.com", SECRET, undefined, "grok"));
+	const [theirs, claude] = [await enter(grok!.client, grok!.back), await enter(CLAUDE, BACK)];
+	const pending = await toGoogle(grok!.client, grok!.back);
+	await redeploy(start("ana@example.com, outra@example.com", SECRET, undefined, "curzor, chatgpt"));
+	const denied = await call("/mcp", {
+		method: "POST",
+		headers: { Authorization: `Bearer ${theirs.tokens.access_token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+		body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+	});
+	assert.equal(denied.status, 403);
+	assert.equal(((await (await theirs.renew(theirs.tokens.refresh_token)).json()) as { error: string }).error, "invalid_grant");
+	// Quem estava na tela do Google quando a lista mudou também não entra.
+	const late = await call(`/callback?code=codigo&state=${pending.state}`, { headers: { Cookie: pending.cookie } });
+	assert.deepEqual([late.status, late.headers.get("Location")], [403, null]);
+
+	assert.ok((await (await connect(claude.tokens.access_token))("list_contacts")).contacts);
+	assert.equal((await claude.renew(claude.tokens.refresh_token)).status, 200);
+	// O nome errado aparece para quem publicou, e não derruba o conector.
+	assert.match(await (await call("/")).text(), /não conhece: curzor\..*Os nomes são: cursor, chatgpt, codex, antigravity, hermes/s);
+	await redeploy(start("ana@example.com, outra@example.com"));
 });
 
 test("conta fora da lista não entra", async () => {

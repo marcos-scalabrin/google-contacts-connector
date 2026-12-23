@@ -23,6 +23,7 @@ export const RELEASES: Release[] = [
 	{ version: "1.2.0", added: ["show_change"] },
 	{ version: "1.2.1" },
 	{ version: "1.3.0", added: ["get_version"] },
+	{ version: "1.4.0" },
 ];
 
 export type News = { new_tools: string[]; changed_tools: string[]; removed_tools: string[]; message: string };

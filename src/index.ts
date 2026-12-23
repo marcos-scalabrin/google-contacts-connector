@@ -4,12 +4,13 @@
  *   Claude --OAuth--> este Worker --OAuth--> Google People API
  *
  * O Worker é servidor de login para o Claude e cliente de login do Google. Os
- * tokens do Google ficam cifrados dentro da autorização do Claude.
+ * tokens do Google ficam cifrados dentro da autorização do Claude. O mesmo vale
+ * para outro aplicativo que quem publicou tenha liberado: veja callers.ts.
  */
 import OAuthProvider, { OAuthError } from "@cloudflare/workers-oauth-provider";
 import { createMcpHandler } from "@modelcontextprotocol/server";
 import { Backups } from "./backup.ts";
-import { worthKeeping } from "./callers.ts";
+import { appMayEnter, worthKeeping } from "./callers.ts";
 import { Confirmer } from "./confirm.ts";
 import { GoogleError, messageOf } from "./errors.ts";
 import { type Session, mayEnter, renew } from "./google-login.ts";
@@ -29,6 +30,7 @@ const lifetime = (session: Session) => Math.max(60, Math.floor((session.expiresA
 async function mcp(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
 	const session = (ctx as ExecutionContext & { props: Session }).props;
 	if (!mayEnter(env.ALLOWED_EMAILS, session.email)) return new Response("Esta conta saiu de ALLOWED_EMAILS.", { status: 403 });
+	if (!appMayEnter(env.ALLOWED_APPS, session.app)) return new Response("Este aplicativo saiu de ALLOWED_APPS.", { status: 403 });
 	const handler = createMcpHandler(() =>
 		createServer({
 			api: new PeopleApi(session, app(env)),
@@ -52,7 +54,7 @@ const provider = (origin: string, env: Env) =>
 		tokenEndpoint: "/token",
 		// Sem registro aberto: o Claude se identifica por um documento que ele publica.
 		clientIdMetadataDocumentEnabled: true,
-		clientIdMetadataDocumentFallback: { eligible: worthKeeping },
+		clientIdMetadataDocumentFallback: { eligible: (client) => worthKeeping(env.ALLOWED_APPS, client) },
 		resourceMetadata: { resource: `${origin}/mcp`, resource_name: "Contatos do Google" },
 		// Quem usa continua conectado; parado por 60 dias, sai.
 		refreshTokenTTL: 60 * DAY,
@@ -62,6 +64,9 @@ const provider = (origin: string, env: Env) =>
 			const session = props as Session;
 			if (!mayEnter(env.ALLOWED_EMAILS, session.email)) {
 				throw new OAuthError("invalid_grant", { description: "Esta conta não está mais autorizada." });
+			}
+			if (!appMayEnter(env.ALLOWED_APPS, session.app)) {
+				throw new OAuthError("invalid_grant", { description: "Este aplicativo não está mais autorizado." });
 			}
 			if (grantType !== "refresh_token") return { accessTokenTTL: lifetime(session) };
 			try {
@@ -92,7 +97,7 @@ function setupProblem(env: Env): string | undefined {
 }
 
 /**
- * O Claude se apresenta sem assinatura. A biblioteca aceita também aplicativos que
+ * Todo aplicativo daqui se apresenta sem assinatura. A biblioteca aceita também os que
  * assinam o pedido, e anota cada assinatura no KV antes de conferir o resto: um
  * estranho, sem login, gastaria assim as gravações do dia.
  */
@@ -103,12 +108,26 @@ async function signsItself(request: Request): Promise<boolean> {
 	return !!form && (form.has("client_assertion") || form.has("client_assertion_type"));
 }
 
+/**
+ * A biblioteca anuncia que aceita pedido assinado, e o ChatGPT, podendo, assina. Como
+ * signsItself recusa, o anúncio tem que dizer a verdade: só sem assinatura, com PKCE.
+ */
+async function announceUnsigned(response: Response): Promise<Response> {
+	if (!response.ok) return response;
+	const { token_endpoint_auth_signing_alg_values_supported: _, ...metadata } = (await response.json()) as Record<string, unknown>;
+	const headers = new Headers(response.headers);
+	headers.delete("Content-Length");
+	return Response.json({ ...metadata, token_endpoint_auth_methods_supported: ["none"] }, { headers });
+}
+
 export default {
 	async fetch(request, env, ctx) {
 		const problem = setupProblem(env);
 		if (problem) return new Response(`Conector publicado. ${problem}. Veja o passo 3 do GUIA.md.\n`, { status: 503 });
 		if (await signsItself(request)) return Response.json({ error: "invalid_client" }, { status: 401, headers: { "Cache-Control": "no-store" } });
 		// O endereço do conector é o do próprio pedido: não há URL para configurar.
-		return provider(new URL(request.url).origin, env).fetch(request, env, ctx);
+		const { origin, pathname } = new URL(request.url);
+		const response = await provider(origin, env).fetch(request, env, ctx);
+		return pathname === "/.well-known/oauth-authorization-server" && request.method === "GET" ? announceUnsigned(response) : response;
 	},
 } satisfies ExportedHandler<Env>;

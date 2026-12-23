@@ -1,6 +1,6 @@
 /**
- * Entrada no conector: o Claude pede acesso, a pessoa aprova nesta página, faz
- * login no Google e volta para o Claude. A biblioteca da Cloudflare cuida do
+ * Entrada no conector: o aplicativo (o Claude, ou outro liberado) pede acesso, a pessoa
+ * aprova nesta página, faz login no Google e volta para ele. A biblioteca da Cloudflare cuida do
  * que é delicado: formulário preso ao navegador, state de uso único, tokens cifrados.
  */
 import {
@@ -9,7 +9,7 @@ import {
 	type OAuthHelpers,
 	authorizationErrorRedirect,
 } from "@cloudflare/workers-oauth-provider";
-import { knownReturn } from "./callers.ts";
+import { APPS, allowedApps, appMayEnter, whichApp } from "./callers.ts";
 import { messageOf } from "./errors.ts";
 import { CONTACTS, type Session, authorizeUrl, exchangeCode, mayEnter, whoIs } from "./google-login.ts";
 import { VERSION } from "./version.ts";
@@ -22,31 +22,35 @@ export async function loginPages(request: Request, env: AuthEnv): Promise<Respon
 		if (pathname === "/authorize" && request.method === "GET") return await askConsent(request, env);
 		if (pathname === "/authorize" && request.method === "POST") return await answerConsent(request, env);
 		if (pathname === "/callback" && request.method === "GET") return await backFromGoogle(request, env);
-		if (pathname === "/") return html("Contatos do Google", "<p>Conector no ar. No Claude, adicione este endereço com <code>/mcp</code> no fim.</p>");
+		if (pathname === "/") {
+			return html("Contatos do Google", `<p>Conector no ar. No Claude, adicione este endereço com <code>/mcp</code> no fim.</p>${appsProblem(env.ALLOWED_APPS)}`);
+		}
 		return html("Página não encontrada", "", 404);
 	} catch (err) {
 		if (err instanceof AuthorizationError) {
 			if (err.redirectTo) return redirect(err.redirectTo); // só chega aqui com retorno conhecido
-			return html("Este pedido de acesso não vale mais", "<p>Volte ao Claude e conecte de novo.</p>", 400);
+			return html("Este pedido de acesso não vale mais", "<p>Volte ao aplicativo e conecte de novo.</p>", 400);
 		}
 		console.error("login failed:", messageOf(err));
-		return html("Não deu para conectar", "<p>Volte ao Claude e tente de novo. O motivo está nos logs do Worker.</p>", 500);
+		return html("Não deu para conectar", "<p>Volte ao aplicativo e tente de novo. O motivo está nos logs do Worker.</p>", 500);
 	}
 }
 
-async function askConsent(request: Request, { OAUTH_PROVIDER: oauth, LOGIN_GATE: gate }: AuthEnv) {
+async function askConsent(request: Request, { OAUTH_PROVIDER: oauth, LOGIN_GATE: gate, ALLOWED_APPS }: AuthEnv) {
 	// Os dois vêm antes de tudo, sem gravar nem buscar nada.
-	if (!knownReturn(new URL(request.url).searchParams.get("redirect_uri"))) {
-		return html("Este aplicativo não pode usar o conector", "<p>Só o Claude pode pedir acesso. Se você chegou aqui por um link que recebeu, feche a página.</p>", 400);
-	}
+	const query = new URL(request.url).searchParams;
+	const app = whichApp(query.get("client_id"), query.get("redirect_uri"));
+	if (!app || !appMayEnter(ALLOWED_APPS, app.id)) return html("Este aplicativo não pode usar o conector", refusal(app, ALLOWED_APPS), 400);
 	if (!gate) return html("Conector atualizado pela metade", "<p>Quem publicou o conector precisa usar o <code>wrangler.jsonc</code> novo. Veja Atualizar no GUIA.md.</p>", 503);
 	if (!(await gate.getByName("logins").enter())) {
 		return html("Muitas tentativas de conexão hoje", "<p>Tente de novo amanhã. Quem já está conectado continua funcionando.</p>", 429);
 	}
 	const wanted = await oauth.parseAuthRequest(request);
+	// O pedido que vale é o que a biblioteca leu. Se não for o mesmo que passou acima, não segue.
+	if (whichApp(wanted.clientId, wanted.redirectUri)?.id !== app.id) return html("Este pedido de acesso não vale", "", 400);
 	const details = await oauth.describeConsent(wanted);
 	const { handle, headers } = await oauth.beginConsent(wanted);
-	return html("Conectar aos seus Contatos do Google?", consentForm(details, handle), 200, headers);
+	return html("Conectar aos seus Contatos do Google?", consentForm(details, handle, app), 200, headers);
 }
 
 async function answerConsent(request: Request, env: AuthEnv) {
@@ -75,13 +79,19 @@ async function backFromGoogle(request: Request, env: AuthEnv) {
 	const code = url.searchParams.get("code");
 	if (!code) return redirect(authorizationErrorRedirect(wanted, "access_denied"), headers);
 
-	const app = { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET };
-	const tokens = await exchangeCode(app, code, data.verifier, new URL("/callback", url).href);
+	// Conferido de novo: a lista pode ter mudado com a pessoa na tela do Google.
+	const app = whichApp(wanted.clientId, wanted.redirectUri);
+	if (!app || !appMayEnter(env.ALLOWED_APPS, app.id)) {
+		return html("Este aplicativo não pode usar o conector", refusal(app, env.ALLOWED_APPS), 403, headers);
+	}
+
+	const google = { clientId: env.GOOGLE_CLIENT_ID, clientSecret: env.GOOGLE_CLIENT_SECRET };
+	const tokens = await exchangeCode(google, code, data.verifier, new URL("/callback", url).href);
 	const scopes = (tokens.scope ?? "").split(" ");
 	if (!scopes.includes(CONTACTS) || !tokens.refresh_token) {
 		return html(
 			"Faltou a permissão de contatos",
-			"<p>Volte ao Claude e conecte de novo. Na tela do Google, deixe marcada a caixa de ver, editar e excluir contatos.</p>",
+			"<p>Volte ao aplicativo e conecte de novo. Na tela do Google, deixe marcada a caixa de ver, editar e excluir contatos.</p>",
 			403,
 			headers,
 		);
@@ -106,6 +116,7 @@ async function backFromGoogle(request: Request, env: AuthEnv) {
 		expiresAt: Date.now() + tokens.expires_in * 1000,
 		scopes,
 		connectedWith: VERSION,
+		app: app.id,
 	};
 	const { redirectTo } = await oauth.completeAuthorization({
 		request: wanted,
@@ -128,7 +139,21 @@ function redirect(location: string, headers = new Headers()) {
 /** Tudo que vem de fora passa por aqui antes de virar página. */
 const escape = (text: string) => text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function consentForm(app: ConsentDescription, handle: string) {
+/** Nome errado em ALLOWED_APPS não libera nada. Quem publicou precisa ver isso. */
+function appsProblem(setting: string | undefined) {
+	const { unknown } = allowedApps(setting);
+	if (!unknown.length) return "";
+	return `<p><strong>ALLOWED_APPS tem nome que o conector não conhece: ${escape(unknown.join(", "))}.</strong> Os nomes são: ${APPS.map((app) => app.id).join(", ")}.</p>`;
+}
+
+function refusal(app: { id: string; label: string } | undefined, setting: string | undefined) {
+	const how = app
+		? `<p>O pedido veio com a identificação de <strong>${escape(app.label)}</strong>, que não está liberado. Se foi você que começou esta conexão, quem publicou o conector pode liberar com o nome <code>${escape(app.id)}</code> em <code>ALLOWED_APPS</code>.</p>`
+		: "<p>O conector não conhece este aplicativo, ou o endereço para onde ele quer mandar o acesso.</p>";
+	return `<p>Se você chegou aqui por um link que recebeu, feche a página.</p>${how}${appsProblem(setting)}<p>Veja Outros aplicativos no GUIA.md.</p>`;
+}
+
+function consentForm(app: ConsentDescription, handle: string, known: { id: string; label: string }) {
 	const origin = app.clientDomain
 		? `Publicado por <strong>${escape(app.clientDomain)}</strong>.`
 		: "O nome foi informado pelo próprio aplicativo e não é verificado.";
@@ -137,8 +162,8 @@ function consentForm(app: ConsentDescription, handle: string) {
 		: "";
 	return `<p><strong>${escape(app.clientName)}</strong> quer usar este conector. ${origin}</p>
 <p>O acesso será enviado para <strong>${escape(app.redirectHost)}</strong>.</p>${local}
-<p><strong>Só continue se foi você que começou esta conexão agora, no Claude.</strong> Se recebeu este link de alguém, cancele.</p>
-<p>Ele vai poder ver, criar, editar, juntar e apagar contatos e marcadores. No próximo passo, o Google pede o seu login.</p>
+<p><strong>Só continue se foi você que começou esta conexão agora, no ${escape(known.label)}.</strong> Se recebeu este link de alguém, cancele.</p>
+<p>Ele vai poder ver, criar, editar, juntar e apagar contatos e marcadores.${known.id === "claude" ? "" : " Se ele vai te perguntar antes de cada mudança, depende dele."} No próximo passo, o Google pede o seu login.</p>
 <form method="post">
 <input type="hidden" name="handle" value="${escape(handle)}">
 <button name="decision" value="allow">Continuar para o Google</button>

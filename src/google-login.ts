@@ -23,6 +23,8 @@ export type Session = {
 	scopes: string[];
 	/** versão do conector no dia do login. A renovação não mexe nela. Falta em conexões de antes da 1.3.0 */
 	connectedWith?: string;
+	/** aplicativo que recebeu o acesso, como em callers.ts. Falta em conexões de antes da 1.4.0 */
+	app?: string;
 };
 
 /** Conferido no login, a cada renovação e a cada chamada: tirar alguém da lista corta o acesso na hora. */

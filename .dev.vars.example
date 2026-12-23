@@ -5,3 +5,5 @@ GOOGLE_CLIENT_SECRET=sua-chave-secreta
 CONNECTOR_SECRET=
 # Contas Google que podem usar o conector, separadas por vírgula
 ALLOWED_EMAILS=voce@example.com
+# Aplicativos liberados além do Claude. Sem esta linha, só o Claude entra. Veja Outros aplicativos no GUIA.md
+# ALLOWED_APPS=cursor, chatgpt

@@ -6,4 +6,6 @@ interface Env {
 	CONNECTOR_SECRET: string;
 	/** contas Google que podem entrar, separadas por vírgula */
 	ALLOWED_EMAILS: string;
+	/** aplicativos liberados além do Claude, separados por vírgula. Opcional */
+	ALLOWED_APPS?: string;
 }

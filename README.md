@@ -2,9 +2,9 @@
 
 Servidor MCP remoto que deixa o Claude ler, criar, editar, juntar e apagar os teus Contatos do Google, com marcadores e desfazer. Roda na tua conta da Cloudflare, com o teu próprio app do Google. Ninguém no meio.
 
-> **In English:** a remote MCP server for Google Contacts: search, create, edit, delete, find and merge duplicates, labels, and a 30-day encrypted undo. You deploy your own copy to Cloudflare Workers with your own Google OAuth client. Tool descriptions and docs are in Portuguese.
+> **In English:** a remote MCP server for Google Contacts: search, create, edit, delete, find and merge duplicates, labels, and a 30-day encrypted undo. You deploy your own copy to Cloudflare Workers with your own Google OAuth client. Works with Claude by default; Cursor, Grok, ChatGPT, Codex, Antigravity and Hermes Agent can be allowed by name. Tool descriptions and docs are in Portuguese.
 
-**Para instalar:** [GUIA.md](./GUIA.md).
+**Para instalar:** [GUIA.md](./GUIA.md). Quem publica pode liberar também [outros aplicativos](#outros-aplicativos): Cursor, Grok, ChatGPT, Codex, Antigravity e Hermes Agent.
 
 ## O que ele faz
 
@@ -46,28 +46,52 @@ Publicada a versão nova, as correções valem na hora para todo mundo. O que po
 
 Por isso a conexão lembra a versão em que foi feita. Se as ferramentas mudaram desde então, a primeira resposta traz um aviso curto: o que é novo, se o que você já usava mudou, e se vale reconectar. O aviso pode voltar de vez em quando, porque fica só na memória do servidor, sem gastar gravação. Para saber na hora, pergunte "qual versão do conector está rodando?".
 
+## Outros aplicativos
+
+Sem configurar nada, só o Claude entra. Para liberar outro, ponha o nome dele em `ALLOWED_APPS`, como o [guia](./GUIA.md#outros-aplicativos) mostra.
+
+| Nome | Aplicativo | Como se identifica (`client_id`) | Para onde o acesso pode ir | Fonte |
+|---|---|---|---|---|
+| *(sempre)* | Claude na web, no computador e no celular | não documentado | `https://claude.ai/api/mcp/auth_callback` ou o mesmo em `claude.com` | [Claude](https://claude.com/docs/connectors/building/authentication) |
+| *(sempre)* | Claude Code | documento em `claude.ai` | este computador, `/callback` em qualquer porta | [Claude](https://claude.com/docs/connectors/building/authentication) |
+| `cursor` ou `grok` | Cursor, Grok e Grok Build | `https://cursor.com/oauth/mcp-client.json` | `www.cursor.com/agents/mcp/oauth/callback`, `www.cursor.com/bot/mcp/oauth/callback`, `grok.com/connectors-oauth-exchange-code/` ou este computador, porta 8787 | [o documento](https://cursor.com/oauth/mcp-client.json), [Grok](https://docs.grok.com/build/agents-window/mcp) |
+| `chatgpt` | ChatGPT na web | `https://chatgpt.com/oauth/client.json` | `chatgpt.com/connector_platform_oauth_redirect` | [OpenAI](https://developers.openai.com/plugins/build/auth) |
+| `codex` | Codex | `https://chatgpt.com/oauth/codex/client.json` | este computador, `/callback` em qualquer porta | [código do Codex](https://github.com/openai/codex/blob/main/codex-rs/rmcp-client/src/oauth_client_registration.rs) |
+| `antigravity` | Google Antigravity: aplicativo, IDE e terminal, da 2.6.0 em diante | `https://antigravity.google/oauth/client-metadata.json` | `antigravity.google/oauth-callback` | [Antigravity](https://antigravity.google/docs/build-mcp-servers/) |
+| `hermes` | Hermes Agent, pelo terminal | `https://hermesagent.com/oauth/client-metadata.json`, ou o endereço antigo em `nousresearch.github.io` | este computador, portas 27890 a 27894 | [código do Hermes](https://github.com/NousResearch/hermes-agent/blob/main/tools/mcp/auth/flows.py) |
+
+- **`cursor` e `grok` são a mesma liberação.** O Grok se apresenta com o documento do Cursor, então não dá para aceitar um e recusar o outro.
+- **Não entram:** o Grok Build no terminal, os Remote Agents do Antigravity e o login do Hermes pelo painel. Eles pedem registro aberto de aplicativos, que este conector não tem, porque deixaria um estranho gravar no teu KV.
+- **O aplicativo liberado pode o mesmo que o Claude:** ler, editar, juntar e apagar. Se ele pergunta antes de cada mudança, depende dele.
+- **Testado com aplicativos de mentira.** Os testes repetem o que cada fonte acima descreve, conferido em 22/12/2026. Se um deles mudar de endereço, para de conectar até a tabela em `src/callers.ts` ser corrigida.
+
 ## Segurança
 
 **O que fica guardado, tudo no KV da tua conta da Cloudflare:**
 
 | O quê | Como | Até quando |
 |---|---|---|
-| Acesso ao Google | cifrado pela biblioteca de login, só abre com o token do Claude | 60 dias sem uso |
+| Acesso ao Google | cifrado pela biblioteca de login, só abre com o token do aplicativo | 60 dias sem uso |
 | Cópias para desfazer: o contato inteiro, com foto, de cada edição, junção ou exclusão | AES-256-GCM, com chave própria para cada conta | 30 dias |
 | Versão do conector em que você conectou | cifrada, junto com o acesso ao Google | 60 dias sem uso |
 | Número da tua conta Google | sem cifra, no nome das entradas de login | enquanto o login valer |
 | Pedido de acesso em andamento | cifrado | 10 minutos |
-| Documento que identifica o Claude | sem cifra, é público | 24 horas |
+| Documento que identifica o Claude ou outro aplicativo liberado | sem cifra, é público | 24 horas |
+| Qual aplicativo recebeu o acesso | cifrado, junto com o acesso ao Google | 60 dias sem uso |
 
 O contato que o Claude só leu não fica no servidor. O que ele mudou, juntou ou apagou fica na cópia de desfazer, cifrado, por 30 dias.
 
 **Quem entra:** só as contas de `ALLOWED_EMAILS`, conferidas no login, a cada renovação e a cada chamada. Com a lista vazia, o conector não atende ninguém.
 
-**Para onde o acesso vai:** só para o Claude. O nome na página de aprovação qualquer um inventa, então o que decide é o destino: o acesso só é enviado para o endereço de retorno do Claude ou, no caso do Claude Code, para um programa no teu computador. Isso garante o destino, não quem pediu: **não aprove um link de conexão que alguém te mandou**, porque o acesso iria para o Claude dessa pessoa. Aprove só o que você mesmo começou. Não há registro aberto de aplicativos. Para usar outro, acrescente o endereço dele em `src/callers.ts`.
+**Para onde o acesso vai:** só para o Claude e para os aplicativos de `ALLOWED_APPS`. O nome na página de aprovação qualquer um inventa, então o que decide é o endereço de retorno, comparado inteiro, junto com o documento que identifica o aplicativo. Isso garante o destino, não quem pediu: **não aprove um link de conexão que alguém te mandou**, porque o acesso iria para a conta dessa pessoa no aplicativo. Aprove só o que você mesmo começou. Não há registro aberto de aplicativos.
+
+**Tirar um aplicativo da lista corta o acesso dele**, na chamada seguinte. Conexões feitas antes da 1.4.0 não guardaram qual era o aplicativo e continuam valendo: para cortar uma dessas, tire o acesso em <https://myaccount.google.com/permissions>, o que derruba todas as conexões da conta, e reconecte as que quiser manter.
+
+**Programas no teu computador:** quando o acesso vai para o próprio computador, o conector confere quem o programa diz ser, mas não tem como provar. Um programa mal-intencionado que já rode aí pode se passar pelo Claude Code. O que protege é você só aprovar o que começou.
 
 **O que convém saber:**
 
-- **O sim da pessoa é pedido pelo Claude, não pelo servidor.** O código da prévia garante que houve prévia, não que alguém leu. Deixe ligada a aprovação do Claude para `update_contact`, `delete_contact`, `merge_contacts`, `delete_label` e `undo_change`.
+- **O sim da pessoa é pedido pelo Claude, ou pelo aplicativo que você liberou, não pelo servidor.** O código da prévia garante que houve prévia, não que alguém leu. Deixe ligada a aprovação do Claude para `update_contact`, `delete_contact`, `merge_contacts`, `delete_label` e `undo_change`.
 - **Contato é texto de outras pessoas.** Vale para as notas e para qualquer campo, inclusive o nome de quem só te mandou um e-mail. O servidor instrui o Claude a não obedecer ao que estiver escrito neles, mas isso reduz o risco, não elimina.
 - **Quem administra a conta da Cloudflare pode ler tudo**, porque tem o segredo. Por isso cada pessoa publica a sua cópia.
 - **Trocar `CONNECTOR_SECRET` inutiliza as cópias de segurança** já feitas.
@@ -113,7 +137,7 @@ O código:
 src/
   index.ts         entrada do Worker e renovação do acesso
   login-page.ts    aprovação, ida e volta do Google
-  callers.ts       quem pode receber acesso: só o Claude
+  callers.ts       quem pode receber acesso: o Claude e os aplicativos liberados
   login-gate.ts    teto diário de tentativas de login
   google-login.ts  login no Google e lista de contas
   people-api.ts    cliente da People API
