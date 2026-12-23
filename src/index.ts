@@ -16,6 +16,7 @@ import { GoogleError, messageOf } from "./errors.ts";
 import { type Session, mayEnter, renew } from "./google-login.ts";
 import { type AuthEnv, loginPages } from "./login-page.ts";
 import { PeopleApi } from "./people-api.ts";
+import { Rules } from "./rules.ts";
 import { secretProblem } from "./secrets.ts";
 import { createServer } from "./server.ts";
 
@@ -40,6 +41,7 @@ async function mcp(request: Request, env: Env, ctx: ExecutionContext): Promise<R
 			scopes: session.scopes,
 			backups: new Backups(env.OAUTH_KV, env.CONNECTOR_SECRET, session.account),
 			confirmer: new Confirmer(env.CONNECTOR_SECRET, session.account),
+			rules: new Rules(env.OAUTH_KV, env.CONNECTOR_SECRET, session.account),
 		}),
 	);
 	return handler.fetch(request);

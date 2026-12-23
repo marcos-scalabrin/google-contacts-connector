@@ -31,13 +31,13 @@ export class Confirmer {
 		return Number(at);
 	}
 
-	async check(token: string, operation: unknown): Promise<void> {
+	async check(token: string, operation: unknown, what = "estes contatos"): Promise<void> {
 		const at = this.timeOf(token);
 		const signature = fromBase64(token.slice(token.indexOf(".") + 1));
 		const data = encode(JSON.stringify([at, operation]));
 		if (!(await crypto.subtle.verify("HMAC", await this.#key, signature, data))) {
 			throw new UserError(
-				"O código não vale para estes contatos: algum mudou depois da prévia, ou o código é de outra operação. Não alterei nada. Faça a prévia de novo.",
+				`O código não vale para ${what}: algo mudou depois da prévia, ou o código é de outra operação. Não alterei nada. Faça a prévia de novo.`,
 			);
 		}
 		if (Date.now() - at > VALID_MS) {

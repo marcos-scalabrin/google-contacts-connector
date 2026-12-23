@@ -1,14 +1,23 @@
 /** Traduz um pedido de criar ou editar para os campos da People API. */
-import { fold, phoneForms, samePhone } from "./compare.ts";
+import { blank, fold, phoneForms, samePhone } from "./compare.ts";
 import { items, writable, writableItems } from "./contact.ts";
 import { UserError } from "./errors.ts";
 import type { Field, Fields, GoogleDate, Item, Person } from "./people-api.ts";
 
 export type Typed = { value: string; type?: string };
 type Custom = { key: string; value: string };
-type Basics = {
-	given_name?: string;
-	family_name?: string;
+/** Cada parte do nome no pedido e na People API. */
+const NAME = {
+	prefix: "honorificPrefix",
+	given_name: "givenName",
+	middle_name: "middleName",
+	family_name: "familyName",
+	suffix: "honorificSuffix",
+} as const;
+type NamePart = keyof typeof NAME;
+const NAME_PARTS = Object.keys(NAME) as NamePart[];
+
+type Basics = Partial<Record<NamePart, string>> & {
 	nickname?: string;
 	company?: string;
 	job_title?: string;
@@ -23,7 +32,8 @@ export type NewContact = Basics & {
 	urls?: Typed[];
 	custom_fields?: Custom[];
 };
-export type Clearable = "nickname" | "organization" | "birthday" | "notes";
+export const CLEARABLE = ["prefix", "middle_name", "family_name", "suffix", "nickname", "organization", "birthday", "notes"] as const;
+export type Clearable = (typeof CLEARABLE)[number];
 export type Edit = Basics & {
 	append_notes?: string;
 	add_emails?: Typed[];
@@ -57,9 +67,9 @@ const note = (value: string): Item => ({ value, contentType: "TEXT_PLAIN" });
 
 export function newContactFields(input: NewContact): Fields {
 	const fields: Fields = {};
-	if (input.given_name || input.family_name) {
-		fields.names = [{ givenName: input.given_name, familyName: input.family_name }];
-	}
+	const name = Object.fromEntries(NAME_PARTS.filter((part) => input[part]).map((part) => [NAME[part], input[part]]));
+	// Só "Dra." ou só "Acme, Gerente" não diz quem é.
+	if (name.givenName || name.middleName || name.familyName) fields.names = [name];
 	if (input.company || input.job_title || input.department) {
 		fields.organizations = [
 			{ name: input.company, title: input.job_title, department: input.department, current: true },
@@ -70,6 +80,7 @@ export function newContactFields(input: NewContact): Fields {
 	if (!Object.keys(fields).length) {
 		throw new UserError("Para criar um contato, diga ao menos o nome, a empresa, um e-mail ou um telefone.");
 	}
+	if (!fields.names && !blank(name)) fields.names = [name];
 	if (input.nickname) fields.nicknames = [{ value: input.nickname }];
 	if (input.birthday) fields.birthdays = [{ date: parseDate(input.birthday) }];
 	if (input.notes) fields.biographies = [note(input.notes)];
@@ -79,7 +90,7 @@ export function newContactFields(input: NewContact): Fields {
 	return fields;
 }
 
-const CLEAR: Record<Clearable, { field: Field; inputs: (keyof Edit)[] }> = {
+const CLEAR: Record<Exclude<Clearable, NamePart>, { field: Field; inputs: (keyof Edit)[] }> = {
 	nickname: { field: "nicknames", inputs: ["nickname"] },
 	organization: { field: "organizations", inputs: ["company", "job_title", "department"] },
 	birthday: { field: "birthdays", inputs: ["birthday"] },
@@ -93,20 +104,24 @@ export function editFields(person: Person, edit: Edit): Fields {
 	if (edit.notes !== undefined && edit.append_notes !== undefined) {
 		throw new UserError("Use notes para trocar as notas ou append_notes para acrescentar, não os dois.");
 	}
+	const isNamePart = (what: Clearable): what is NamePart & Clearable => what in NAME;
 	for (const what of edit.clear ?? []) {
-		const { field, inputs } = CLEAR[what];
+		const inputs = isNamePart(what) ? [what] : CLEAR[what].inputs;
 		if (inputs.some((i) => edit[i] !== undefined)) throw new UserError(`O pedido grava e limpa "${what}" ao mesmo tempo.`);
-		fields[field] = [];
+		if (!isNamePart(what)) fields[CLEAR[what].field] = [];
 	}
 
-	if (edit.given_name !== undefined || edit.family_name !== undefined) {
+	const newParts = NAME_PARTS.filter((part) => edit[part] !== undefined);
+	const goneParts = (edit.clear ?? []).filter(isNamePart);
+	if (newParts.length || goneParts.length) {
+		// Parte do nome inteiro que está lá, inclusive a pronúncia: o que não foi pedido continua.
 		const [name = {}] = writableItems(person, "names");
 		// Contato antigo pode ter só o nome livre: ele vira o primeiro nome, para não sumir.
-		if (!name.givenName && !name.familyName) name.givenName = name.unstructuredName;
+		if (NAME_PARTS.every((part) => !name[NAME[part]])) name.givenName = name.unstructuredName;
 		delete name.unstructuredName;
-		if (edit.given_name !== undefined) name.givenName = edit.given_name;
-		if (edit.family_name !== undefined) name.familyName = edit.family_name;
-		fields.names = [name];
+		for (const part of newParts) name[NAME[part]] = edit[part];
+		for (const part of goneParts) delete name[NAME[part]];
+		fields.names = blank(name) ? [] : [name];
 	}
 	if (edit.nickname !== undefined) {
 		const [first, ...rest] = writableItems(person, "nicknames");
@@ -133,7 +148,6 @@ export function editFields(person: Person, edit: Edit): Fields {
 		(key: string): Same =>
 		(a, b) =>
 			fold(a[key]) === fold(b[key]);
-	const phone: Same = (a, b) => samePhone(a, b) || phoneForms(a).some((form) => phoneForms(b)[0] === form);
 	const change = (field: Field, same: Same, add: Item[], remove: Item[], what: string) => {
 		if (!add.length && !remove.length) return;
 		// Compara com o item original: a forma internacional do telefone só existe nele.
@@ -155,6 +169,7 @@ export function editFields(person: Person, edit: Edit): Fields {
 	const values = (list: string[] = []) => list.map((value): Item => ({ value }));
 	const addresses = (list: string[] = []) => list.map((value): Item => ({ formattedValue: value }));
 	change("emailAddresses", by("value"), (edit.add_emails ?? []).map(typed), values(edit.remove_emails), "o e-mail");
+	const phone: Same = (a, b) => samePhone(a, b) || phoneForms(a).some((form) => phoneForms(b)[0] === form);
 	change("phoneNumbers", phone, (edit.add_phones ?? []).map(typed), values(edit.remove_phones), "o telefone");
 	change("urls", by("value"), (edit.add_urls ?? []).map(typed), values(edit.remove_urls), "o site");
 	change(

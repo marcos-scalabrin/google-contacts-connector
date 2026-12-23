@@ -99,6 +99,14 @@ Antes de mexer em contato de verdade, peça ao Claude, um de cada vez:
 
 Confira em <https://contacts.google.com> depois dos passos 3 e 4. Se algo sair diferente da prévia, pare e veja os logs.
 
+## O teu padrão de cadastro
+
+Conte ao Claude como você gosta dos contatos, por exemplo:
+
+> Grava este padrão no conector de contatos: no sufixo do nome vai "Empresa, Cargo". Sempre com o LinkedIn. Nas notas, de onde a pessoa veio e quando. Se ela trocar de empresa, a antiga vai para as notas, como "ex ...". Liga as conferências que servirem.
+
+Ele mostra o antes e o depois e espera o teu sim. Para mudar uma regra, peça do mesmo jeito. Para voltar atrás, "desfaz a mudança no padrão". Para conferir, "qual é o meu padrão de cadastro?".
+
 ## Outros aplicativos
 
 Só o Claude entra, até você liberar outro. **O aplicativo liberado pode ler, editar e apagar os contatos**, igual ao Claude.
@@ -180,3 +188,5 @@ Para conferir, pergunte ao Claude "qual versão do conector de contatos está ro
 **Da 1.1 para a 1.2:** o `wrangler.jsonc` ganhou as partes `durable_objects` e `migrations`. Com o arquivo antigo, ninguém novo consegue conectar. Quem conectou na 1.1 e passar mais de 45 dias sem usar pode precisar conectar de novo. Depois de atualizar, faça uma conexão nova para conferir.
 
 **Da 1.3 para a 1.4:** não há nada para configurar, e quem está conectado continua. Mudou uma coisa: antes, qualquer programa deste computador podia pedir acesso; agora, só o Claude Code e os que estiverem em `ALLOWED_APPS`. Se você usa o Cursor no computador, o Codex ou o Hermes Agent, libere o nome antes de conectar de novo.
+
+**Da 1.4 para a 1.5:** não há segredo, configuração nem permissão nova, e quem está conectado continua. As ferramentas novas podem só aparecer depois de desconectar e conectar de novo no aplicativo. Duas coisas mudaram no que já existia: `create_contact` agora confere se a pessoa já existe, o que pode levar uns dois segundos, e criar um contato passou a entrar no histórico.

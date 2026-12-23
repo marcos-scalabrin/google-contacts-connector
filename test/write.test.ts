@@ -70,6 +70,48 @@ test("edita só o que foi pedido e preserva o resto de cada campo", async () => 
 	assert.equal(after.family_name, "Lima");
 });
 
+test("nome do meio, prefixo e sufixo: entram, aparecem na leitura e saem só quando se pede", async () => {
+	const { google, call, refuse } = await setup();
+	const { created } = await call("create_contact", { prefix: "Dra.", given_name: "Bia", middle_name: "Reis", family_name: "Prado", suffix: "Acme, Gerente" });
+	const name = created.resource_name;
+	const parts = (c: any) => [c.prefix, c.given_name, c.middle_name, c.family_name, c.suffix];
+	assert.deepEqual(parts(created), ["Dra.", "Bia", "Reis", "Prado", "Acme, Gerente"]);
+	assert.deepEqual(parts((await call("get_contact", { resource_name: name })).contact), parts(created));
+
+	const { after } = await call("update_contact", { resource_name: name, given_name: "Beatriz", suffix: "Beta, Diretora" });
+	assert.deepEqual(parts(after), ["Dra.", "Beatriz", "Reis", "Prado", "Beta, Diretora"]);
+	await call("update_contact", { resource_name: name, family_name: "Reis Prado", clear: ["middle_name", "prefix"] });
+	assert.deepEqual(google.contacts.get(name)!.fields.names, [{ givenName: "Beatriz", familyName: "Reis Prado", honorificSuffix: "Beta, Diretora" }]);
+	await refuse("update_contact", { resource_name: name, suffix: "X", clear: ["suffix"] }, /ao mesmo tempo/);
+	await refuse("create_contact", { suffix: "Acme, Gerente" }, /ao menos o nome/);
+});
+
+test("mexer no sobrenome não perde nem repete as outras partes do nome", async () => {
+	const { google, call } = await setup();
+	for (const [given, wanted] of [
+		[{ givenName: "Ana", honorificSuffix: "Acme, Gerente", phoneticGivenName: "ana" }, { givenName: "Ana", honorificSuffix: "Acme, Gerente", phoneticGivenName: "ana", familyName: "Lima" }],
+		[{ middleName: "Maria", honorificSuffix: "Acme, Gerente", unstructuredName: "Maria, Acme, Gerente" }, { middleName: "Maria", honorificSuffix: "Acme, Gerente", familyName: "Lima" }],
+		[{ honorificSuffix: "Acme, Gerente", unstructuredName: "Acme, Gerente" }, { honorificSuffix: "Acme, Gerente", familyName: "Lima" }],
+	]) {
+		const name = google.add({ names: [given!] });
+		await call("update_contact", { resource_name: name, family_name: "Lima" });
+		assert.deepEqual(google.contacts.get(name)!.fields.names, [wanted]);
+	}
+});
+
+test("relê depois de gravar, e avisa se a releitura não mostrou a mudança", async () => {
+	const { google, call } = await setup();
+	const name = google.add(ana);
+	assert.equal((await call("update_contact", { resource_name: name, nickname: "Nina" })).confirmed, true);
+	// O Google aceita, mas a leitura seguinte vem sem o nome.
+	google.before = ({ method, path }) => {
+		if (method === "GET" && path === name && google.writes().length === 2) google.contacts.get(name)!.fields.names = [];
+	};
+	const result = await call("update_contact", { resource_name: name, family_name: "Lima" });
+	assert.equal(result.confirmed, false);
+	assert.match(result.warnings.join(), /releitura/);
+});
+
 test("nome livre vira primeiro nome quando se acrescenta o sobrenome", async () => {
 	const { google, call } = await setup();
 	const name = google.add({ names: [{ unstructuredName: "Ana" }] });

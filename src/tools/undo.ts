@@ -17,6 +17,14 @@ const saved = ({ person, photo }: Saved) => ({
 
 function details(change: Change) {
 	switch (change.kind) {
+		case "create":
+			return { created: change.created };
+		case "edit_many":
+			return { edited: change.edited };
+		case "photo":
+			return { contact: change.contact, name: change.name, previous_photo: change.before ? "guardada, volta com undo_change" : change.before_lost ? "não pôde ser copiada" : "não havia" };
+		case "rules":
+			return { before: change.before ?? "o exemplo que vem com o conector", after: change.after ?? "o exemplo que vem com o conector" };
 		case "edit":
 			return { contact: change.contact, before: change.before, after: change.after };
 		case "merge":
@@ -39,7 +47,7 @@ export const registerUndo: Register = (server, ctx) => {
 			title: "Mudanças recentes",
 			description:
 				`Lista o que este conector mudou nos últimos ${KEEP_DAYS} dias, do mais novo para o mais antigo. ` +
-				"Uma mudança de menos de um minuto pode ainda não aparecer. Contatos e marcadores criados não entram na lista.",
+				"Uma mudança de menos de um minuto pode ainda não aparecer. Marcadores criados não entram na lista.",
 			inputSchema: z.strictObject({ limit: z.number().int().min(1).max(30).default(10) }),
 			annotations: READS,
 		},
@@ -77,7 +85,8 @@ export const registerUndo: Register = (server, ctx) => {
 		{
 			title: "Desfazer",
 			description:
-				"Desfaz uma mudança: volta os valores de antes, recria contatos e marcadores apagados e reverte mudanças em marcadores. " +
+				"Desfaz uma mudança ou um lote inteiro: volta os valores de antes, recria contatos e marcadores apagados, volta a foto antiga e o padrão de cadastro anterior. " +
+				"Desfazer uma criação apaga o contato criado. " +
 				"Se o contato mudou de novo depois, recusa e explica. Só use force com o sim da pessoa, porque ele descarta a mudança mais nova.",
 			inputSchema: z.strictObject({
 				change_id: changeId,

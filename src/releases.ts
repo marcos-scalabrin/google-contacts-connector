@@ -11,8 +11,10 @@ import { VERSION } from "./version.ts";
 type Release = {
 	version: string;
 	added?: string[];
-	/** mudou o que a ferramenta aceita */
+	/** mudou o que a ferramenta aceita, e o jeito antigo de chamar pode falhar */
 	changed?: string[];
+	/** ganhou opções; o jeito antigo de chamar continua valendo */
+	extended?: string[];
 	removed?: string[];
 };
 
@@ -24,9 +26,26 @@ export const RELEASES: Release[] = [
 	{ version: "1.2.1" },
 	{ version: "1.3.0", added: ["get_version"] },
 	{ version: "1.4.0" },
+	{
+		version: "1.5.0",
+		added: [
+			"get_contacts",
+			"create_contacts",
+			"update_contacts",
+			"preview_delete_contacts",
+			"delete_contacts",
+			"save_other_contact",
+			"preview_contact_photo",
+			"change_contact_photo",
+			"get_contact_rules",
+			"preview_contact_rules",
+			"save_contact_rules",
+		],
+		extended: ["create_contact", "update_contact"],
+	},
 ];
 
-export type News = { new_tools: string[]; changed_tools: string[]; removed_tools: string[]; message: string };
+export type News = { new_tools: string[]; changed_tools: string[]; extended_tools?: string[]; removed_tools: string[]; message: string };
 
 /**
  * O que mudou entre a versão da conexão e a que está rodando, ou undefined se é a
@@ -44,26 +63,30 @@ export function newsSince(connected: string | undefined, running = VERSION, rele
 		return { new_tools: [], changed_tools: [], removed_tools: [], message };
 	}
 
-	const [added, changed, removed] = [new Set<string>(), new Set<string>(), new Set<string>()];
+	const [added, changed, removed, extended] = [new Set<string>(), new Set<string>(), new Set<string>(), new Set<string>()];
 	for (const release of releases.slice(connected ? at + 1 : 0, now + 1)) {
 		for (const tool of release.added ?? []) removed.delete(tool) ? changed.add(tool) : added.add(tool);
 		for (const tool of release.changed ?? []) if (!added.has(tool)) changed.add(tool);
+		for (const tool of release.extended ?? []) if (!added.has(tool)) extended.add(tool);
 		for (const tool of release.removed ?? []) {
 			changed.delete(tool);
+			extended.delete(tool);
 			if (!added.delete(tool)) removed.add(tool);
 		}
 	}
 
+	for (const tool of changed) extended.delete(tool);
 	const parts = [`O conector foi atualizado para a ${running}. Esta conexão foi feita ${when}.`];
 	if (changed.size) parts.push(`Mudaram: ${[...changed].join(", ")}.`);
 	if (removed.size) parts.push(`Saíram: ${[...removed].join(", ")}.`);
 	const broken = changed.size + removed.size > 0;
 	if (!broken) parts.push("As ferramentas que você já usava são chamadas do mesmo jeito.");
+	if (extended.size) parts.push(`Ganharam opções: ${[...extended].join(", ")}.`);
 	if (added.size) parts.push(`Novas: ${[...added].join(", ")}.`);
 	if (broken) parts.push(`Para usar a versão nova sem erro, ${reconnect}.`);
-	else if (added.size) parts.push(`Se elas não aparecerem, ${reconnect}.`);
+	else if (added.size + extended.size) parts.push(`Se ${added.size ? "elas não aparecerem" : "as opções não aparecerem"}, ${reconnect}.`);
 	else parts.push("As correções já valem, sem reconectar.");
-	return { new_tools: [...added], changed_tools: [...changed], removed_tools: [...removed], message: parts.join(" ") };
+	return { new_tools: [...added], changed_tools: [...changed], ...(extended.size && { extended_tools: [...extended] }), removed_tools: [...removed], message: parts.join(" ") };
 }
 
 /**
@@ -76,7 +99,7 @@ const QUIET = 12 * 3_600_000;
 /** Aviso para acompanhar a resposta de outra ferramenta. Só quando a lista de ferramentas mudou. */
 export function notice({ account, connectedWith }: Pick<Context, "account" | "connectedWith">, now = Date.now()): string | undefined {
 	const news = newsSince(connectedWith);
-	if (!news || !(news.new_tools.length + news.changed_tools.length + news.removed_tools.length)) return undefined;
+	if (!news || !(news.new_tools.length + news.changed_tools.length + (news.extended_tools?.length ?? 0) + news.removed_tools.length)) return undefined;
 	const who = `${account}/${connectedWith}`;
 	if (now - (told.get(who) ?? Number.NEGATIVE_INFINITY) < QUIET) return undefined;
 	if (told.size > 1000) told.clear();

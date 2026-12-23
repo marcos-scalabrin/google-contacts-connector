@@ -26,8 +26,8 @@ const bothLocal = (...ports: number[]) => ports.flatMap((port) => [`http://local
 
 export const APPS: App[] = [
 	{
-		// O Grok se apresenta com o documento do Cursor, então não dá para liberar um sem o outro.
-		// Fonte: o próprio documento, e https://docs.grok.com/build/agents-window/mcp
+		// O documento do Cursor traz um retorno em grok.com, e o Grok conecta por ele: não dá para
+		// liberar um sem o outro. É dedução: a documentação do Grok não diz com que documento ele pede.
 		id: "cursor",
 		label: "Cursor ou Grok",
 		aliases: ["grok"],

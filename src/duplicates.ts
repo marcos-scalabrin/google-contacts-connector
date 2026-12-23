@@ -3,7 +3,7 @@
  * pela API, então o conector lê todos os contatos e compara e-mail, telefone e nome.
  */
 import { fold, phoneForms } from "./compare.ts";
-import { brief, nameOf } from "./contact.ts";
+import { brief, plainName } from "./contact.ts";
 import type { PeopleApi, Person } from "./people-api.ts";
 
 /** Mais gente que isso com o mesmo telefone é recepção ou lista: aí só conta quem também tem o mesmo nome. */
@@ -20,7 +20,7 @@ export async function allContacts(api: PeopleApi): Promise<Person[]> {
 			pageSize: 1000,
 			pageToken,
 			fields:
-				"nextPageToken,connections(resourceName,names/displayName,emailAddresses/value,phoneNumbers(value,canonicalForm),organizations(name,title,current))",
+				"nextPageToken,connections(resourceName,names(displayName,givenName,middleName,familyName),emailAddresses/value,phoneNumbers(value,canonicalForm),organizations(name,title,current))",
 		});
 		all.push(...(page.connections ?? []));
 		pageToken = page.nextPageToken;
@@ -49,13 +49,13 @@ export function findDuplicates(people: Person[]): DuplicateGroup[] {
 			// Ramal e número curto não identificam ninguém.
 			if (form && form.replace(/\D/g, "").length >= 8) index(strong, `telefone ${form}`, person);
 		}
-		const name = fold(person.names?.[0]?.displayName);
+		const name = fold(plainName(person));
 		if (name.includes(" ")) index(weak, `nome ${name}`, person);
 	}
 	for (const [key, people] of [...strong]) {
 		if (people.size <= CROWD) continue;
 		strong.delete(key);
-		for (const person of people) index(strong, `${key} e nome ${fold(nameOf(person))}`, person);
+		for (const person of people) index(strong, `${key} e nome ${fold(plainName(person))}`, person);
 	}
 	const strongGroups = cluster(strong);
 	const already = (g: { members: Set<Person> }) =>

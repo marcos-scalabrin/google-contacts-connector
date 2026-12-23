@@ -5,20 +5,40 @@
  */
 import { UserError, messageOf } from "./errors.ts";
 import type { Fields, Person } from "./people-api.ts";
-import { encode, fromBase64, hex, keyFor, pseudonym, toBase64 } from "./secrets.ts";
+import type { RuleSet } from "./rules.ts";
+import { encode, hex, keyFor, pseudonym, seal, unseal } from "./secrets.ts";
 
 export const KEEP_DAYS = 30;
 
 /** O que usamos do KV da Cloudflare. */
 export interface Storage {
 	get(key: string): Promise<string | null>;
-	put(key: string, value: string, options: { expirationTtl: number }): Promise<void>;
+	put(key: string, value: string, options?: { expirationTtl: number }): Promise<void>;
 	delete(key: string): Promise<void>;
 	list(options: { prefix: string; limit: number }): Promise<{ keys: { name: string }[] }>;
 }
 
 export type Saved = { person: Person; photo?: string };
+/** Um contato editado: o que mudou nele, antes e depois. */
+export type Edited = { contact: string; contact_id: string; name: string; before: Fields; after: Fields };
+/** Um contato que o conector criou, com os dados que recebeu. */
+export type Created = { contact: string; contact_id: string; name: string; fields: Fields };
 export type Operation =
+	| { kind: "create"; created: Created[] }
+	| { kind: "edit_many"; edited: Edited[] }
+	| {
+			kind: "photo";
+			contact: string;
+			contact_id: string;
+			name: string;
+			/** a foto que estava lá, em base64 */
+			before?: string;
+			/** havia foto, mas não deu para copiar */
+			before_lost?: boolean;
+			/** endereço da foto depois da mudança. Diz se alguém trocou de novo */
+			photo_url?: string;
+	  }
+	| { kind: "rules"; before?: RuleSet; after?: RuleSet }
 	| { kind: "edit"; contact: string; contact_id: string; before: Fields; after: Fields }
 	| {
 			kind: "delete";
@@ -96,13 +116,9 @@ export class Backups {
 	async update(change: Change): Promise<void> {
 		const { key, prefix } = await this.#ready;
 		const name = prefix + change.id;
-		const iv = crypto.getRandomValues(new Uint8Array(12));
-		// O nome da entrada entra na conta: uma cópia trocada de lugar não abre.
-		const params = { name: "AES-GCM", iv, additionalData: encode(name) };
-		const sealed = await crypto.subtle.encrypt(params, key, encode(JSON.stringify(change)));
+		const value = await seal(key, name, encode(JSON.stringify(change)));
 		// O prazo conta da mudança, não da última gravação.
 		const seconds = Math.ceil((change.at - Date.now()) / 1000) + KEEP_DAYS * 86_400;
-		const value = `${toBase64(iv)}.${toBase64(new Uint8Array(sealed))}`;
 		const put = () => this.#storage.put(name, value, { expirationTtl: Math.max(60, seconds) });
 		// O KV aceita uma gravação por segundo na mesma chave: se recusou, espera e tenta mais uma vez.
 		await put().catch(() => new Promise((done) => setTimeout(done, 1100)).then(put));
@@ -111,11 +127,9 @@ export class Backups {
 	async #open(name: string): Promise<Change | undefined> {
 		const sealed = await this.#storage.get(name);
 		if (!sealed) return undefined;
-		const [iv, data] = sealed.split(".").map(fromBase64);
 		const { key } = await this.#ready;
 		try {
-			const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: encode(name) }, key, data);
-			return JSON.parse(new TextDecoder().decode(plain));
+			return JSON.parse(await unseal(key, name, sealed));
 		} catch {
 			throw new UserError("Não consegui abrir a cópia de segurança. O segredo CONNECTOR_SECRET foi trocado?");
 		}

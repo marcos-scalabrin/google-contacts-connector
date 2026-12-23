@@ -30,6 +30,8 @@ export class FakeGoogle {
 	groups = new Map<string, Group>();
 	others: Person[] = [];
 	photos = new Map<string, string>();
+	/** sites de fora, de onde pode vir uma foto */
+	sites = new Map<string, (request: Request) => Response | Promise<Response>>();
 	calls: Call[] = [];
 	tokens = new Set(["token-1"]);
 	refreshTokens = new Set(["refresh-1"]);
@@ -92,7 +94,9 @@ export class FakeGoogle {
 			const out: Item = { ...item, metadata: { primary: i === 0, ...item.metadata, source: from } };
 			if (item.type) out.formattedType = item.type.toUpperCase();
 			if (field === "names") {
-				const parts = [item.givenName, item.middleName, item.familyName].filter(Boolean).join(" ");
+				// Como no Google: "Dra. Ana Souza, Acme".
+				const words = [item.honorificPrefix, item.givenName, item.middleName, item.familyName].filter(Boolean).join(" ");
+				const parts = [words, item.honorificSuffix].filter(Boolean).join(", ");
 				out.displayName = parts || item.unstructuredName;
 				out.unstructuredName ??= parts;
 			}
@@ -128,6 +132,8 @@ export class FakeGoogle {
 			const photo = this.photos.get(url.href);
 			return photo ? new Response(Buffer.from(photo, "base64")) : new Response("", { status: 404 });
 		}
+		const site = this.sites.get(url.href);
+		if (site) return site(request);
 		if (url.hostname === "oauth2.googleapis.com") return this.#token(new URLSearchParams(await request.text()));
 		const token = request.headers.get("Authorization")?.replace("Bearer ", "") ?? "";
 		if (!this.tokens.has(token)) return refuse(new Refusal(401, "UNAUTHENTICATED", "Invalid Credentials"));
@@ -179,6 +185,15 @@ export class FakeGoogle {
 			for (const f of fields) if (!allowed.includes(f)) throw invalid(`Invalid ${name} mask path: "${f}".`);
 			return fields;
 		};
+		const [, other] = /^(otherContacts\/\w+):copyOtherContactToMyContactsGroup$/.exec(path) ?? [];
+		if (other && method === "POST") {
+			const person = this.others.find((p) => p.resourceName === other);
+			if (!person) throw notFound();
+			const copied = String(body.copyMask).split(",");
+			for (const f of copied) if (!["names", "emailAddresses", "phoneNumbers"].includes(f)) throw invalid(`Invalid copyMask path: "${f}".`);
+			for (const f of String(body.readMask).split(",")) if (!READABLE.includes(f)) throw invalid(`Invalid readMask path: "${f}".`);
+			return this.person(this.add(pickFields(Object.fromEntries(copied.map((f) => [f, person[f as Field]])))), body.sources);
+		}
 		const [, name, action] = /^(people\/c\w+)(?::(\w+))?$/.exec(path) ?? [];
 
 		if (method === "GET" && name) {
@@ -189,7 +204,13 @@ export class FakeGoogle {
 			mask("personFields", READABLE);
 			const names = query.getAll("resourceNames");
 			if (names.length > 200) throw invalid("Too many resource names.");
-			return { responses: names.map((n) => ({ person: this.person(n), requestedResourceName: n })) };
+			return {
+				responses: names.map((n) =>
+					this.contacts.has(n)
+						? { person: this.person(n, sources), requestedResourceName: n, httpStatusCode: 200 }
+						: { requestedResourceName: n, httpStatusCode: 404, status: { code: 5, message: "Requested entity was not found." } },
+				),
+			};
 		}
 		if (method === "GET" && path === "people/me/connections") {
 			mask("personFields", READABLE);

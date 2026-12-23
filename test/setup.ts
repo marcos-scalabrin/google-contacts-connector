@@ -6,6 +6,7 @@ import { Backups, type Storage } from "../src/backup.ts";
 import { Confirmer } from "../src/confirm.ts";
 import type { Session } from "../src/google-login.ts";
 import { PeopleApi } from "../src/people-api.ts";
+import { Rules } from "../src/rules.ts";
 import { createServer } from "../src/server.ts";
 import { VERSION } from "../src/version.ts";
 import { FakeGoogle } from "./fake-google.ts";
@@ -13,14 +14,14 @@ import { FakeGoogle } from "./fake-google.ts";
 export const SECRET = "segredo-de-teste-com-mais-de-32-caracteres";
 
 export class MemoryStorage implements Storage {
-	data = new Map<string, { value: string; ttl: number }>();
+	data = new Map<string, { value: string; ttl?: number }>();
 	broken = false;
 	async get(key: string) {
 		return this.data.get(key)?.value ?? null;
 	}
-	async put(key: string, value: string, { expirationTtl }: { expirationTtl: number }) {
+	async put(key: string, value: string, options?: { expirationTtl: number }) {
 		if (this.broken) throw new Error("KV fora do ar");
-		this.data.set(key, { value, ttl: expirationTtl });
+		this.data.set(key, { value, ttl: options?.expirationTtl });
 	}
 	async delete(key: string) {
 		this.data.delete(key);
@@ -55,6 +56,7 @@ export async function setup(
 			scopes: session.scopes,
 			backups: new Backups(storage, SECRET, account),
 			confirmer: new Confirmer(SECRET, account),
+			rules: new Rules(storage, SECRET, account),
 		}),
 	);
 	const client = new Client({ name: "teste", version: "1" });

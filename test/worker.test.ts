@@ -180,6 +180,20 @@ test("do login à junção, e a renovação do acesso", async () => {
 	await use("undo_change", { change_id: (await use("list_changes")).changes[0].change_id });
 	assert.equal(google.contacts.size, 2);
 
+	// O que depende do motor da Cloudflare: baixar foto de fora, KV sem prazo e lote.
+	const photo = Buffer.from([0xff, 0xd8, 0xff, 1, 2, 3, 4, 5]).toString("base64");
+	google.sites.set("https://fotos.example/ana.jpg", () => new Response(Buffer.from(photo, "base64")));
+	const change = { resource_name: a, action: "set", image_url: "https://fotos.example/ana.jpg" };
+	await use("change_contact_photo", { ...change, confirm_token: (await use("preview_contact_photo", change)).confirm_token });
+	assert.equal(google.contacts.get(a)!.photo, photo);
+	const rules = { text: "- Sufixo: Empresa, Cargo.", checks: ["suffix_company_title"] };
+	await use("save_contact_rules", { ...rules, confirm_token: (await use("preview_contact_rules", rules)).confirm_token });
+	assert.equal((await use("get_contact_rules")).rules.text, rules.text);
+	const lot = await use("create_contacts", { contacts: [{ given_name: "Lia", company: "Acme" }, { given_name: "Davi" }] });
+	assert.match(lot.results[0].warnings[0], /pelo padrão seria "Acme"/);
+	await use("undo_change", { change_id: lot.change_id });
+	assert.equal(google.contacts.size, 2);
+
 	const renewed = (await (await exchange({ grant_type: "refresh_token", refresh_token: tokens.refresh_token })).json()) as typeof tokens;
 	const again = await connect(renewed.access_token);
 	assert.equal((await again("list_contacts")).total, 2);
@@ -348,7 +362,7 @@ test("sai versão nova: a conexão lembra a versão em que foi feita, e a pessoa
 	// O mesmo código, publicado como 99.0.0 com uma ferramenta a mais.
 	const next = readFileSync("dist/index.js", "utf8")
 		.replace(/(name: "google-contacts-connector",\s*version: )"[^"]+"/, '$1"99.0.0"')
-		.replace(/(\{ version: "[^"]+"[^}]*\})(\s*\];)/, '$1, { version: "99.0.0", added: ["ferramenta_nova"] }$2');
+		.replace(/(\{\s*version: "[^"]+"[^}]*\})(\s*\];)/, '$1, { version: "99.0.0", added: ["ferramenta_nova"] }$2');
 	await redeploy(start("ana@example.com, outra@example.com", SECRET, next));
 	const renewed = await exchange({ grant_type: "refresh_token", refresh_token: first.refresh_token });
 	const again = await exchange({ grant_type: "refresh_token", refresh_token: renewed.refresh_token });

@@ -20,13 +20,27 @@ test("publica as ferramentas com marcas honestas de risco", async () => {
 	const { client } = await setup();
 	const { tools } = await client.listTools();
 	const by = (test: (a: any) => boolean) => tools.filter((t) => test(t.annotations)).map((t) => t.name).sort();
-	assert.equal(tools.length, 21);
-	assert.deepEqual(by((a) => a.destructiveHint), ["delete_contact", "delete_label", "merge_contacts", "undo_change", "update_contact"]);
+	assert.equal(tools.length, 32);
+	assert.deepEqual(by((a) => a.destructiveHint), [
+		"change_contact_photo",
+		"delete_contact",
+		"delete_contacts",
+		"delete_label",
+		"merge_contacts",
+		"save_contact_rules",
+		"undo_change",
+		"update_contact",
+		"update_contacts",
+	]);
+	assert.deepEqual(by((a) => a.openWorldHint), ["change_contact_photo", "preview_contact_photo"], "só a foto pode sair da conta");
 	assert.deepEqual(by((a) => !a.readOnlyHint && !a.destructiveHint), [
 		"change_label_contacts",
 		"create_contact",
+		"create_contacts",
 		"create_label",
+		"preview_contact_photo",
 		"rename_label",
+		"save_other_contact",
 	]);
 });
 

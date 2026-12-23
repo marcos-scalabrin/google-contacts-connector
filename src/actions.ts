@@ -2,9 +2,10 @@
  * As mudanças, com proteção. Tudo que altera um contato passa por aqui:
  * cópia antes, gravação uma de cada vez, conferência depois.
  */
-import { type Backups, type Change, type Operation, type Saved } from "./backup.ts";
-import { coversAll, sameList } from "./compare.ts";
-import type { Confirmer } from "./confirm.ts";
+import type { Change, Saved } from "./backup.ts";
+import { UNCONFIRMED, reviewer, undoCreation, undoEdits, whatToRestore } from "./batch.ts";
+import { undoPhoto } from "./change-photo.ts";
+import { sameList } from "./compare.ts";
 import {
 	createContact,
 	deleteContact,
@@ -14,6 +15,7 @@ import {
 	nameOf,
 	pick,
 	readContact,
+	readContacts,
 	recentContacts,
 	writableItems,
 	writeFields,
@@ -22,44 +24,12 @@ import { type Edit, editFields } from "./edit.ts";
 import { GoogleError, UserError, messageOf } from "./errors.ts";
 import * as labels from "./labels.ts";
 import { acceptsMembers, planMerge } from "./merge.ts";
-import { FIELDS, type Field, type Fields, type Item, type PeopleApi, type Person } from "./people-api.ts";
-import { downloadPhoto, photoUrl, removePhoto, setPhoto } from "./photo.ts";
+import { FIELDS, type Fields, type Item, type Person } from "./people-api.ts";
+import { photoUrl, removePhoto, setPhoto } from "./photo.ts";
+import { type RuleSet, sameRules } from "./rules.ts";
+import { type Context, arrived, arrivedExactly, copy, deletion, fieldsOf, follow, guarded, pause, reread, version } from "./safe.ts";
 
-export type Context = {
-	api: PeopleApi;
-	account: string;
-	email: string;
-	/** versão do conector em que a pessoa conectou */
-	connectedWith: string | undefined;
-	scopes: string[];
-	backups: Backups;
-	confirmer: Confirmer;
-};
-
-const fieldsOf = (fields: Fields) => Object.keys(fields) as Field[];
-const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
-
-/** Cópia, mudança e, só se o Google recusou, descarte da cópia. */
-async function guarded<T>(ctx: Context, summary: string, operation: Operation, run: () => Promise<T>) {
-	const change = await ctx.backups.save(summary, operation);
-	try {
-		return { change, result: await run() };
-	} catch (err) {
-		if (wasRefused(err)) await ctx.backups.discard(change.id);
-		throw err;
-	}
-}
-
-/** O Google recusou, então com certeza nada mudou. */
-const wasRefused = (err: unknown) => err instanceof GoogleError && err.refused;
-
-/** Um e-mail novo pode ligar o contato a um perfil, e aí o endereço dele muda. A cópia acompanha. */
-async function follow(ctx: Context, change: Change, written: Person) {
-	if (!("contact" in change) || !written.resourceName || written.resourceName === change.contact) return;
-	change.contact = written.resourceName;
-	await pause(1100); // o KV aceita uma gravação por segundo na mesma chave
-	await ctx.backups.update(change).catch(() => {});
-}
+export type { Context } from "./safe.ts";
 
 /* ---------- Editar ---------- */
 
@@ -82,25 +52,16 @@ async function write(ctx: Context, current: Person, fields: Fields, summary: str
 
 export async function editContact(ctx: Context, name: string, edit: Edit) {
 	const before = await readContact(ctx.api, name);
-	const { change, after } = await write(ctx, before, editFields(before, edit), `Editar ${nameOf(before)}`);
-	return { before, after, change };
+	const fields = editFields(before, edit);
+	const { change, after } = await write(ctx, before, fields, `Editar ${nameOf(before)}`);
+	const [{ now, good }, look] = await Promise.all([
+		reread(() => readContact(ctx.api, after.resourceName), (person) => arrivedExactly(person, fields)),
+		reviewer(ctx),
+	]);
+	return { before, after: now ?? after, change, confirmed: good, warnings: [...(good ? [] : [UNCONFIRMED]), ...look(now ?? after, before)] };
 }
 
 /* ---------- Apagar ---------- */
-
-type Copied = Saved & { photo_lost: boolean };
-
-async function copy(person: Person): Promise<Copied> {
-	const url = photoUrl(person);
-	const photo = url && (await downloadPhoto(url));
-	return { person, photo, photo_lost: !!url && !photo };
-}
-
-const version = (person: Person) => {
-	const { id, etag } = identity(person);
-	return [person.resourceName, id, etag];
-};
-const deletion = (c: Copied) => ["delete", version(c.person), c.photo_lost];
 
 export async function previewDelete(ctx: Context, name: string) {
 	const copied = await copy(await readContact(ctx.api, name));
@@ -221,13 +182,11 @@ export async function confirmMerge(ctx: Context, keepName: string, otherNames: s
 }
 
 async function confirmArrival(ctx: Context, name: string, id: string, fields: Fields, photo: boolean) {
-	for (const delay of [0, 1000, 2000]) {
-		await pause(delay);
-		const now = await readContact(ctx.api, name);
-		const arrived = fieldsOf(fields).every((f) => coversAll(items(now, f), fields[f] ?? []));
-		if (identity(now).id === id && arrived && (!photo || photoUrl(now))) return now;
-	}
-	return undefined;
+	const { now, good } = await reread(
+		() => readContact(ctx.api, name),
+		(person) => identity(person).id === id && arrived(person, fields) && (!photo || !!photoUrl(person)),
+	);
+	return good ? now : undefined;
 }
 
 /** Apaga o duplicado se ele ainda é exatamente o que foi lido. Devolve o motivo se não apagou. */
@@ -332,6 +291,29 @@ export async function confirmLabelDeletion(ctx: Context, wanted: string, token: 
 	return { label, members, alone, change };
 }
 
+/* ---------- Padrão de cadastro ---------- */
+
+const ruleOperation = (before: RuleSet | undefined, after: RuleSet | undefined) => ["rules", before ?? null, after ?? null];
+
+/** Sem `after`, volta ao exemplo que vem com o conector. */
+export async function previewRules(ctx: Context, after: RuleSet | undefined) {
+	const before = await ctx.rules.load();
+	if (sameRules(before, after)) throw new UserError("O padrão já é este. Não há o que mudar.");
+	return { before, token: await ctx.confirmer.issue(ruleOperation(before, after), Date.now()) };
+}
+
+export async function confirmRules(ctx: Context, after: RuleSet | undefined, token: string) {
+	ctx.confirmer.timeOf(token);
+	await ctx.confirmer.check(token, ruleOperation(await ctx.rules.load(), after), "esta mudança no padrão");
+	return writeRules(ctx, after, after ? "Mudar o padrão de cadastro" : "Tirar o padrão de cadastro");
+}
+
+async function writeRules(ctx: Context, after: RuleSet | undefined, summary: string): Promise<Change> {
+	const before = await ctx.rules.load();
+	const { change } = await guarded(ctx, summary, { kind: "rules", before, after }, () => ctx.rules.save(after));
+	return change;
+}
+
 /* ---------- Desfazer ---------- */
 
 export type UndoResult = { change: Change; restored: string[]; notes: string[]; redo?: string };
@@ -343,6 +325,22 @@ export async function undo(ctx: Context, id: string, force: boolean): Promise<Un
 	const result: UndoResult = { change, restored: [], notes: [] };
 
 	switch (change.kind) {
+		case "create":
+			result.redo = await undoCreation(ctx, change.created, force, result.notes);
+			break;
+		case "edit_many":
+			result.redo = await undoEdits(ctx, change.edited, change.summary, force, result.notes);
+			break;
+		case "photo":
+			result.redo = await undoPhoto(ctx, change, force);
+			break;
+		case "rules": {
+			if (!sameRules(await ctx.rules.load(), change.after) && !force) {
+				throw new UserError("O padrão de cadastro mudou de novo depois. Não desfiz nada. Para voltar ao de antes assim mesmo, use force.");
+			}
+			result.redo = (await writeRules(ctx, change.before, `Desfazer: ${change.summary}`)).id;
+			break;
+		}
 		case "rename_label": {
 			const label = await labels.findLabel(ctx.api, change.label);
 			if (label.name !== change.after && !force) {
@@ -440,15 +438,7 @@ async function planRestore(ctx: Context, change: Extract<Change, { kind: "edit" 
 	const now = await readContact(ctx.api, change.contact);
 	if (identity(now).id !== change.contact_id) throw new Gone("Este endereço hoje é de outro contato. Não desfiz nada.");
 
-	const back: Fields = {};
-	const touched: Field[] = [];
-	for (const field of fieldsOf(change.after)) {
-		const current = writableItems(now, field);
-		const before = change.before[field] ?? [];
-		if (sameList(field, before, current)) continue; // já está como era
-		if (!sameList(field, change.after[field] ?? [], current)) touched.push(field);
-		back[field] = before;
-	}
+	const { back, changed: touched } = whatToRestore(now, change);
 	if (touched.length && !force) {
 		throw new UserError(
 			`O contato mudou de novo depois (${touched.join(", ")}). Não desfiz nada. Para voltar assim mesmo e perder a mudança mais nova, use force.`,
@@ -466,7 +456,7 @@ async function restoreFields(
 	const { now, back } = await planRestore(ctx, change, force);
 	if (back.memberships) {
 		const still = new Set(items(now, "memberships").map(groupOf));
-		const usable = await usableLabels(ctx, back.memberships, still);
+		const usable = await usableLabels(lookups(ctx, 0), back.memberships, still);
 		if (usable.length < back.memberships.length) notes.push(`${nameOf(now)}: um marcador de antes não existe mais.`);
 		// Um contato salvo precisa estar em ao menos um grupo.
 		if (usable.length) back.memberships = usable;
@@ -489,8 +479,8 @@ async function restoreFields(
 }
 
 /** Marcadores que ainda existem e aceitam gente, ou em que o contato já está. */
-async function usableLabels(ctx: Context, memberships: Item[], already = new Set<string | undefined>()): Promise<Item[]> {
-	const existing = new Set((await labels.allLabels(ctx.api)).map((l) => l.resourceName));
+async function usableLabels(google: Lookups, memberships: Item[], already = new Set<string | undefined>()): Promise<Item[]> {
+	const existing = await google.groups();
 	return memberships.filter((m) => {
 		const group = groupOf(m) ?? "";
 		return existing.has(group) && (already.has(group) || acceptsMembers(group));
@@ -516,14 +506,16 @@ async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "del
 	const failed: string[] = [];
 	const refused: string[] = [];
 	if (!retry) await ctx.backups.start({ ...change, restored: [] });
-	for (const saved of change.deleted) {
+	const pending = change.deleted.filter(({ person }) => !done.includes(person.resourceName));
+	const alive = await stillThere(ctx, pending);
+	const google = lookups(ctx, pending.length);
+	for (const saved of pending) {
 		const { person } = saved;
-		if (done.includes(person.resourceName)) continue;
 		try {
-			if (await exists(ctx, person)) result.notes.push(`${nameOf(person)} ainda existe, não precisei recriar.`);
+			if (alive.has(person.resourceName)) result.notes.push(`${nameOf(person)} ainda existe, não precisei recriar.`);
 			else {
 				// Quem ficou na junção e quem já voltou no lugar de outro podem ser iguais a este, mas não são ele.
-				const { name, id } = await recreate(ctx, saved, retry ? new Set([...keep, ...recreated]) : undefined, result.notes);
+				const { name, id } = await recreate(ctx, google, saved, retry ? new Set([...keep, ...recreated]) : undefined, result.notes);
 				result.restored.push(name);
 				recreated.push(id);
 			}
@@ -549,38 +541,46 @@ async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "del
 	throw new UserError(parts.join(" "));
 }
 
-async function exists(ctx: Context, person: Person): Promise<boolean> {
-	try {
-		return identity(await readContact(ctx.api, person.resourceName)).id === identity(person).id;
-	} catch (err) {
-		if (err instanceof UserError || (err instanceof GoogleError && err.status === 404)) return false;
-		throw err;
-	}
+/** Quais destes contatos ainda existem no mesmo endereço. */
+async function stillThere(ctx: Context, saved: Saved[]): Promise<Set<string>> {
+	const now = await readContacts(ctx.api, saved.map(({ person }) => person.resourceName));
+	return new Set(saved.map((s) => s.person).filter((p) => now.get(p.resourceName)?.metadata?.sources?.some((s) => s.type === "CONTACT" && s.id === idOf(p))).map((p) => p.resourceName));
 }
+
+/** O que serve para todos os contatos de um desfazer, buscado uma vez só. */
+function lookups(ctx: Context, size: number) {
+	let groups: Promise<Set<string>> | undefined;
+	let recent: Promise<Person[]> | undefined;
+	return {
+		groups: () => (groups ??= labels.allLabels(ctx.api).then((all) => new Set(all.map((l) => l.resourceName)))),
+		recent: () => (recent ??= recentContacts(ctx.api, 20 + size)),
+	};
+}
+type Lookups = ReturnType<typeof lookups>;
 
 /** O id do contato, sem reclamar se a pessoa reúne mais de um. */
 const idOf = (person: Person) => person.metadata?.sources?.find((s) => s.type === "CONTACT")?.id ?? person.resourceName;
 
 /** Um contato recente idêntico a este, fora os que já se sabe que são outros. */
-async function recentTwin(api: PeopleApi, fields: Fields, others: Set<string>): Promise<Person | undefined> {
+async function recentTwin(google: Lookups, fields: Fields, others: Set<string>): Promise<Person | undefined> {
 	const same = (person: Person) =>
 		!others.has(idOf(person)) &&
 		FIELDS.every((f) => f === "memberships" || sameList(f, writableItems(person, f), fields[f] ?? []));
-	return (await recentContacts(api, 20)).find(same);
+	return (await google.recent()).find(same);
 }
 
 /**
  * O contato volta com todos os dados, mas com endereço novo: o Google não devolve o antigo.
  * `others` só vem numa repetição: são os contatos que não podem ser confundidos com este.
  */
-async function recreate(ctx: Context, { person, photo }: Saved, others: Set<string> | undefined, notes: string[]) {
+async function recreate(ctx: Context, google: Lookups, { person, photo }: Saved, others: Set<string> | undefined, notes: string[]) {
 	const fields: Fields = {};
 	for (const field of FIELDS) {
 		const list = writableItems(person, field);
 		if (list.length) fields[field] = list;
 	}
 	if (fields.memberships) {
-		const usable = await usableLabels(ctx, fields.memberships);
+		const usable = await usableLabels(google, fields.memberships);
 		const lost = fields.memberships.length - usable.length;
 		if (lost) notes.push(`${nameOf(person)}: ${lost} marcador(es) não existem mais ou não aceitam ninguém.`);
 		if (usable.length) fields.memberships = usable;
@@ -588,7 +588,7 @@ async function recreate(ctx: Context, { person, photo }: Saved, others: Set<stri
 	}
 
 	// Na tentativa anterior a conexão pode ter caído depois de o Google criar o contato.
-	const back = (others && (await recentTwin(ctx.api, fields, others))) ?? (await createContact(ctx.api, fields));
+	const back = (others && (await recentTwin(google, fields, others))) ?? (await createContact(ctx.api, fields));
 	const name = back.resourceName;
 	if (photo) await setPhoto(ctx.api, name, photo).catch(() => notes.push(`${nameOf(person)}: a foto não voltou.`));
 	return { name, id: idOf(back) };

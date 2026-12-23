@@ -14,6 +14,16 @@ const WHOLE = { personFields: [...FIELDS, "photos", "skills", "metadata"].join("
 
 export const readContact = (api: PeopleApi, name: string) => api.get<Person>(name, WHOLE);
 
+/** Lê vários de uma vez, até 200. Quem não existe mais não aparece no resultado, que usa o endereço pedido. */
+export async function readContacts(api: PeopleApi, names: string[]): Promise<Map<string, Person>> {
+	if (!names.length) return new Map();
+	const { responses = [] } = await api.get<{ responses?: { person?: Person; requestedResourceName?: string }[] }>("people:batchGet", {
+		...WHOLE,
+		resourceNames: names,
+	});
+	return new Map(responses.flatMap(({ person, requestedResourceName }) => (person ? [[requestedResourceName ?? person.resourceName, person] as const] : [])));
+}
+
 /** Os últimos contatos criados ou mudados, inteiros. */
 export async function recentContacts(api: PeopleApi, pageSize: number): Promise<Person[]> {
 	const query = { ...WHOLE, pageSize, sortOrder: "LAST_MODIFIED_DESCENDING" };
@@ -57,7 +67,7 @@ export function writable(field: Field, item: Item, own = true): Item {
 	if (field === "names") {
 		delete out.displayName;
 		// Com nome e sobrenome separados, o nome livre só atrapalha.
-		if (out.givenName || out.familyName) delete out.unstructuredName;
+		if (out.givenName || out.middleName || out.familyName) delete out.unstructuredName;
 	}
 	if (field === "genders") delete out.formattedValue;
 	if (field === "memberships") out.contactGroupMembership = { contactGroupResourceName: groupOf(item) };
@@ -115,6 +125,12 @@ export function nameOf(person: Person): string {
 	);
 }
 
+/** O nome sem prefixo nem sufixo, para comparar pessoas: "Ana Souza" e "Dra. Ana Souza, Acme" são a mesma. */
+export function plainName(person: Person): string {
+	const [name] = person.names ?? [];
+	return [name?.givenName, name?.middleName, name?.familyName].filter(Boolean).join(" ") || String(name?.unstructuredName ?? name?.displayName ?? "");
+}
+
 const lastChange = (person: Person) =>
 	person.metadata?.sources
 		?.map((s) => s.updateTime ?? "")
@@ -146,8 +162,11 @@ export function full(person: Person) {
 	return {
 		resource_name: person.resourceName,
 		name: nameOf(person),
+		prefix: name?.honorificPrefix,
 		given_name: name?.givenName,
+		middle_name: name?.middleName,
 		family_name: name?.familyName,
+		suffix: name?.honorificSuffix,
 		nicknames: list("nicknames", (i) => i.value),
 		emails: typed("emailAddresses"),
 		phones: list("phoneNumbers", (i) => ({ value: i.value, type: i.type, international: i.canonicalForm })),

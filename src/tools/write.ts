@@ -1,27 +1,13 @@
 /** Criar, editar e apagar. */
 import { z } from "zod";
 import { confirmDelete, editContact, previewDelete } from "../actions.ts";
+import { type Outcome, createMany, saveOther } from "../batch.ts";
 import { KEEP_DAYS } from "../backup.ts";
-import { createContact, full } from "../contact.ts";
-import { newContactFields } from "../edit.ts";
+import { full } from "../contact.ts";
+import { UserError } from "../errors.ts";
+import { OTHER_CONTACTS } from "../google-login.ts";
+import { creation, edition, extras, ifExists } from "./contact-input.ts";
 import { ADDS, OVERWRITES, READS, type Register, contact, reply } from "./shared.ts";
-
-const text = (max = 1000) => z.string().trim().min(1).max(max);
-const several = <T extends z.ZodType>(item: T) => z.array(item).max(20).optional();
-const typed = several(
-	z.object({ value: text(), type: text(100).optional().describe("home, work, mobile, other ou um texto livre") }),
-);
-const custom = several(z.object({ key: text(200), value: text(5000) }));
-const basics = {
-	given_name: text().optional(),
-	family_name: text().optional(),
-	nickname: text().optional(),
-	company: text().optional(),
-	job_title: text().optional(),
-	department: text().optional(),
-	birthday: z.string().optional().describe("AAAA-MM-DD, ou --MM-DD sem o ano"),
-	notes: text(20_000).optional(),
-};
 
 export const registerWrite: Register = (server, ctx) => {
 	server.registerTool(
@@ -29,19 +15,24 @@ export const registerWrite: Register = (server, ctx) => {
 		{
 			title: "Criar contato",
 			description:
-				"Cria um contato. Antes, use search_contacts para ver se a pessoa já existe; se existir, prefira update_contact. " +
-				"Grave só o que a pessoa disse, sem completar por conta própria.",
-			inputSchema: z.strictObject({
-				...basics,
-				emails: typed,
-				phones: typed.describe("De preferência com o código do país, como +55 11 90000-0000"),
-				addresses: typed.describe("Endereços por extenso"),
-				urls: typed,
-				custom_fields: custom,
-			}),
+				"Cria um contato, no padrão de cadastro da pessoa (get_contact_rules). Antes, use search_contacts para ver se ela já existe; se existir, prefira update_contact. " +
+				"O conector também confere e avisa em already_exists. Grave só o que a pessoa disse, sem completar por conta própria. " +
+				`Devolve um change_id, que desfaz a criação por ${KEEP_DAYS} dias, e warnings com o que ficou fora do padrão: conte à pessoa.`,
+			inputSchema: z.strictObject({ ...creation, if_exists: ifExists }),
 			annotations: ADDS,
 		},
-		(input) => reply(ctx, async () => ({ created: full(await createContact(ctx.api, newContactFields(input))) })),
+		({ if_exists, ...input }) =>
+			reply(ctx, async () => {
+				const { outcomes, change } = await createMany(ctx, [input], if_exists);
+				const [one] = outcomes as [Outcome];
+				if (one.status === "failed" || one.status === "unknown") throw new UserError(one.why!);
+				return {
+					created: one.contact ? full(one.contact) : null,
+					...(one.status === "skipped" && { not_created: one.why }),
+					change_id: change?.id,
+					...extras(one),
+				};
+			}),
 	);
 
 	server.registerTool(
@@ -49,35 +40,40 @@ export const registerWrite: Register = (server, ctx) => {
 		{
 			title: "Editar contato",
 			description:
-				"Muda só o que você informar; o resto fica igual. Acrescentar um e-mail ou telefone que já existe só acerta a etiqueta dele. Para corrigir um, tire o antigo e ponha o novo na mesma chamada. " +
+				"Muda só o que você informar; o resto fica igual, inclusive as outras partes do nome. Siga o padrão de cadastro da pessoa (get_contact_rules). " +
+				"Acrescentar um e-mail ou telefone que já existe só acerta a etiqueta dele. Para corrigir um, tire o antigo e ponha o novo na mesma chamada. " +
 				"Se a pessoa trocou de empresa, mande também o cargo novo ou o antigo continua lá. " +
-				`Devolve o antes, o depois e um change_id, que desfaz a mudança por ${KEEP_DAYS} dias.`,
-			inputSchema: z.strictObject({
-				resource_name: contact,
-				...basics,
-				notes: basics.notes.describe("Troca as notas inteiras. Para somar, use append_notes"),
-				append_notes: text(20_000).optional(),
-				add_emails: typed,
-				remove_emails: several(text()),
-				add_phones: typed,
-				remove_phones: several(text()),
-				add_addresses: typed,
-				remove_addresses: several(text()),
-				add_urls: typed,
-				remove_urls: several(text()),
-				set_custom_fields: custom,
-				remove_custom_fields: several(text()).describe("Nomes dos campos a tirar"),
-				clear: z
-					.array(z.enum(["nickname", "organization", "birthday", "notes"]))
-					.optional()
-					.describe("Campos a esvaziar. organization tira todas as empresas"),
-			}),
+				`Relê o contato depois de gravar e devolve o antes, o depois, warnings com o que ficou fora do padrão e um change_id, que desfaz a mudança por ${KEEP_DAYS} dias.`,
+			inputSchema: z.strictObject({ resource_name: contact, ...edition }),
 			annotations: OVERWRITES,
 		},
 		({ resource_name, ...edit }) =>
 			reply(ctx, async () => {
-				const { before, after, change } = await editContact(ctx, resource_name, edit);
-				return { change_id: change.id, before: full(before), after: full(after) };
+				const { before, after, change, confirmed, warnings } = await editContact(ctx, resource_name, edit);
+				return { change_id: change.id, confirmed, ...(warnings.length && { warnings }), before: full(before), after: full(after) };
+			}),
+	);
+
+	server.registerTool(
+		"save_other_contact",
+		{
+			title: "Salvar um de Outros contatos",
+			description:
+				"Copia para os contatos salvos alguém de 'Outros contatos', achado por search_contacts em other_contacts. O Google leva só nome, e-mail e telefone: complete depois com update_contact. " +
+				"Avisa em already_exists se a pessoa parece já estar salva. Devolve um change_id para desfazer.",
+			inputSchema: z.strictObject({
+				resource_name: z
+					.string()
+					.regex(/^otherContacts\/\w[\w-]*$/, "Use o resource_name de other_contacts, no formato otherContacts/c123")
+					.describe("resource_name de other_contacts, como otherContacts/c123"),
+			}),
+			annotations: ADDS,
+		},
+		({ resource_name }) =>
+			reply(ctx, async () => {
+				if (!ctx.scopes.includes(OTHER_CONTACTS)) throw new UserError("Esta conexão não tem acesso a Outros contatos. Desconecte, conecte de novo e deixe a caixa marcada.");
+				const { outcome, change } = await saveOther(ctx, resource_name);
+				return { created: full(outcome.contact!), change_id: change?.id, ...extras(outcome) };
 			}),
 	);
 

@@ -30,7 +30,7 @@ test("a lista de mudanças bate com o que cada versão publicou de verdade", asy
 		const names = (test: (tool: string) => boolean, of: object) => Object.keys(of).filter(test).sort();
 		assert.deepEqual([...(release.added ?? [])].sort(), names((t) => !(t in before), after), release.version);
 		assert.deepEqual([...(release.removed ?? [])].sort(), names((t) => !(t in after), before), release.version);
-		assert.deepEqual([...(release.changed ?? [])].sort(), names((t) => t in before && before[t] !== after[t], after), release.version);
+		assert.deepEqual([...(release.changed ?? []), ...(release.extended ?? [])].sort(), names((t) => t in before && before[t] !== after[t], after), release.version);
 	}
 });
 
@@ -45,8 +45,10 @@ test("conexão numa versão anterior: diz o que é novo e que o resto segue igua
 	const answer = await call("get_version");
 	assert.equal(answer.connected_with, "1.2.0");
 	assert.equal(answer.up_to_date, false);
-	assert.deepEqual(answer.new_tools, ["get_version"]);
-	assert.match(answer.message, /feita na 1\.2\.0.*do mesmo jeito.*Novas: get_version\. Se elas não aparecerem/);
+	assert.equal(answer.new_tools[0], "get_version");
+	assert.deepEqual(answer.extended_tools, ["create_contact", "update_contact"]);
+	assert.deepEqual(answer.changed_tools, []);
+	assert.match(answer.message, /feita na 1\.2\.0.*do mesmo jeito.*Ganharam opções: create_contact, update_contact\..*Novas: get_version, .*Se elas não aparecerem/);
 	assert.doesNotMatch(answer.message, /sem erro/);
 });
 
@@ -54,7 +56,7 @@ test("conexão antiga, sem versão guardada: funciona, avisa uma vez e não repe
 	const { call, refuse } = await connectedAt("", "conta-antiga");
 	await refuse("get_contact", { resource_name: "people/c0" }, /não achou/); // erro não gasta o aviso
 	const first = await call("list_contacts");
-	assert.match(first.connector_update, /feita antes da 1\.3\.0.*Novas: preview_delete_label, delete_label, show_change, get_version\./);
+	assert.match(first.connector_update, /feita antes da 1\.3\.0.*Novas: preview_delete_label, delete_label, show_change, get_version, /);
 	assert.equal((await call("list_contacts")).connector_update, undefined);
 	const answer = await call("get_version");
 	assert.deepEqual([answer.connected_with, answer.up_to_date], ["antes da 1.3.0", false]);
@@ -70,6 +72,7 @@ test("só diz que nada mudou quando nada mudou; se algo mudou ou saiu, manda rec
 		{ version: "3", changed: ["velha", "nova"] },
 		{ version: "4", removed: ["nova", "outra"] },
 		{ version: "5" },
+		{ version: "6", extended: ["velha"] },
 	];
 	const between = (from: string, to: string) => newsSince(from, to, releases)!;
 	assert.match(between("1", "2").message, /do mesmo jeito.*Novas: nova/);
@@ -81,6 +84,9 @@ test("só diz que nada mudou quando nada mudou; se algo mudou ou saiu, manda rec
 	const all = between("1", "5");
 	assert.deepEqual([all.new_tools, all.changed_tools, all.removed_tools], [[], ["velha"], ["outra"]]);
 	assert.match(between("4", "5").message, /do mesmo jeito.*As correções já valem, sem reconectar/);
+	const wider = between("5", "6");
+	assert.deepEqual([wider.extended_tools, wider.changed_tools], [["velha"], []]);
+	assert.match(wider.message, /do mesmo jeito.*Ganharam opções: velha.*Se as opções não aparecerem/);
 	// Servidor que voltou atrás, ou versão que esta cópia não conhece: não promete nada.
 	for (const from of ["5", "9"]) {
 		assert.match(between(from, "4").message, /Se alguma ferramenta falhar/);

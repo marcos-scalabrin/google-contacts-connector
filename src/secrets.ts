@@ -42,11 +42,26 @@ async function derive(secret: string, use: string, account: string) {
 }
 
 /** Chave para assinar (HMAC) ou cifrar (AES-GCM). */
-export async function keyFor(secret: string, use: "confirm" | "backup", account: string): Promise<CryptoKey> {
+export async function keyFor(secret: string, use: "confirm" | "backup" | "rules", account: string): Promise<CryptoKey> {
 	const { root, params } = await derive(secret, use, account);
 	return use === "confirm"
 		? crypto.subtle.deriveKey(params, root, { name: "HMAC", hash: "SHA-256", length: 256 }, false, ["sign", "verify"])
 		: crypto.subtle.deriveKey(params, root, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+/** Resumo de um arquivo, para prender a confirmação a ele. */
+export const hash = async (text: string) => hex(await crypto.subtle.digest("SHA-256", encode(text)));
+
+/** Cifra um valor do KV. O nome da entrada entra na conta: um valor trocado de lugar não abre. */
+export async function seal(key: CryptoKey, name: string, data: Uint8Array<ArrayBuffer>): Promise<string> {
+	const iv = crypto.getRandomValues(new Uint8Array(12));
+	const sealed = await crypto.subtle.encrypt({ name: "AES-GCM", iv, additionalData: encode(name) }, key, data);
+	return `${toBase64(iv)}.${toBase64(new Uint8Array(sealed))}`;
+}
+
+export async function unseal(key: CryptoKey, name: string, sealed: string): Promise<string> {
+	const [iv, data] = sealed.split(".").map(fromBase64) as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>];
+	return new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: encode(name) }, key, data));
 }
 
 /** Apelido estável da conta, para nomear entradas no KV sem revelar quem é. */
