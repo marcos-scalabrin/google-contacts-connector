@@ -33,24 +33,35 @@ export async function downloadPhoto(address: string): Promise<string | undefined
 	}
 }
 
+/** Nome de site público: com domínio, sem número de IP nem rede interna. O final em letras barra IP escrito de outro jeito. */
+const isPublic = (host: string) =>
+	/^([a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(host) &&
+	!/\.(local|localhost|internal|intranet|lan|home|corp|private|arpa|test|invalid|onion)$/.test(host);
+
 /**
- * Endereço público de verdade: https, porta normal, nome com domínio. Número de IP,
- * localhost, rede interna e endereço com senha não passam. O final em letras barra
- * também IP escrito de outro jeito, que o URL já converte para números.
+ * Lê PHOTO_SITES. Um pedido para fora pode levar dado no próprio endereço, então quem
+ * publica escolhe os sites, e sem lista não há busca. O nome vale exato, sem os subdomínios.
  */
-function publicAddress(address: string, base?: URL): URL {
+export const photoSites = (setting = ""): string[] => [
+	...new Set(setting.split(/[,;\s]+/).map((site) => site.toLowerCase()).filter(isPublic)),
+];
+
+/** https, porta normal, sem senha, e num site da lista. Vale para o endereço pedido e para cada redirecionamento. */
+function allowedAddress(sites: string[], address: string, base?: URL): URL {
 	const url = URL.canParse(address, base) ? new URL(address, base) : undefined;
-	const named = /^([a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(url?.hostname ?? "");
-	const internal = /\.(local|localhost|internal|intranet|lan|home|corp|private|arpa|test|invalid|onion)$/.test(url?.hostname ?? "");
-	if (!url || url.protocol !== "https:" || url.port || url.username || url.password || !named || internal) {
-		throw new UserError("Só busco foto em endereço público, começando com https:// e com um domínio.");
+	if (!url || url.protocol !== "https:" || url.port || url.username || url.password || !sites.includes(url.hostname)) {
+		throw new UserError(
+			sites.length
+				? `Só busco foto por https nestes sites: ${sites.join(", ")}. Para outra, mande o arquivo em image_base64.`
+				: "Buscar foto na internet está desligado neste conector. Mande o arquivo em image_base64.",
+		);
 	}
 	return url;
 }
 
-/** Busca a foto num site. Não manda nada da conta, confere cada redirecionamento e para no limite de tamanho. */
-export async function publicPhoto(address: string): Promise<string> {
-	let url = publicAddress(address);
+/** Busca a foto num site liberado. Não manda nada da conta, confere cada redirecionamento e para no limite de tamanho. */
+export async function publicPhoto(address: string, sites: string[]): Promise<string> {
+	let url = allowedAddress(sites, address);
 	const signal = AbortSignal.timeout(10_000);
 	for (let hop = 0; hop <= 3; hop++) {
 		const response = await fetch(url, { redirect: "manual", signal, headers: { Accept: "image/jpeg, image/png" } }).catch(() => {
@@ -59,7 +70,7 @@ export async function publicPhoto(address: string): Promise<string> {
 		const next = response.status >= 300 && response.status < 400 && response.headers.get("Location");
 		if (next) {
 			await response.body?.cancel();
-			url = publicAddress(next, url);
+			url = allowedAddress(sites, next, url);
 			continue;
 		}
 		if (!response.ok) {

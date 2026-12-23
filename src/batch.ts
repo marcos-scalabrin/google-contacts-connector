@@ -345,10 +345,12 @@ async function deleteCopies(ctx: Context, copies: Copied[], summary: string) {
 	const change = await ctx.backups.save(summary, { kind: "delete", deleted });
 	const outcomes: Outcome[] = [];
 	const kept: typeof deleted = [];
+	const spared: string[] = [];
 	let stopped = false;
 	for (const saved of deleted) {
 		const who = { name: nameOf(saved.person), resource_name: saved.person.resourceName };
 		if (stopped) {
+			spared.push(identity(saved.person).id);
 			outcomes.push({ ...who, status: "not_tried", why: NOT_TRIED });
 			continue;
 		}
@@ -360,11 +362,12 @@ async function deleteCopies(ctx: Context, copies: Copied[], summary: string) {
 			const failed = failure(err);
 			outcomes.push({ ...who, ...failed });
 			if (failed.status === "unknown") kept.push(saved); // pode ter apagado: a cópia fica
+			else spared.push(identity(saved.person).id);
 			stopped = !onlyThis(err);
 		}
 	}
 	if (!kept.length) await ctx.backups.discard(change.id);
-	else if (kept.length < deleted.length) await ctx.backups.update({ ...change, deleted: kept } as Change).catch(() => {});
+	else if (kept.length < deleted.length) await ctx.backups.update({ ...change, deleted: kept, spared } as Change).catch(() => {});
 	return { outcomes, change: kept.length ? change : undefined };
 }
 

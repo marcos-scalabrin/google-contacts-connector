@@ -31,7 +31,7 @@ export const registerBatch: Register = (server, ctx) => {
 				ONE_AT_A_TIME +
 				"Confere todos contra os contatos salvos e avisa em already_exists quem parece já existir. " +
 				RESULTS +
-				`O change_id desfaz o lote inteiro por ${KEEP_DAYS} dias.`,
+				`O change_id desfaz de uma vez todos os que saíram como done, por ${KEEP_DAYS} dias. Um unknown fica fora dele.`,
 			inputSchema: z.strictObject({ contacts: z.array(z.strictObject(creation)).min(1).max(BATCH), if_exists: ifExists }),
 			annotations: ADDS,
 		},

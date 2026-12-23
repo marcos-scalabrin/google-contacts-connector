@@ -32,13 +32,12 @@ test("publica as ferramentas com marcas honestas de risco", async () => {
 		"update_contact",
 		"update_contacts",
 	]);
-	assert.deepEqual(by((a) => a.openWorldHint), ["change_contact_photo", "preview_contact_photo"], "só a foto pode sair da conta");
+	assert.deepEqual(by((a) => a.openWorldHint), [], "nada sai da conta, a não ser que quem publicou libere sites de foto");
 	assert.deepEqual(by((a) => !a.readOnlyHint && !a.destructiveHint), [
 		"change_label_contacts",
 		"create_contact",
 		"create_contacts",
 		"create_label",
-		"preview_contact_photo",
 		"rename_label",
 		"save_other_contact",
 	]);

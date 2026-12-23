@@ -13,7 +13,7 @@ const SINGLE = ["names", "birthdays", "biographies", "genders"];
 const READABLE = [...FIELDS, "photos", "skills", "metadata", "ageRanges", "coverPhotos"];
 export const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]).toString("base64");
 
-class Refusal extends Error {
+export class Refusal extends Error {
 	status: number;
 	code: string;
 	constructor(status: number, code: string, message: string) {

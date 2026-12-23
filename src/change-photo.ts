@@ -7,7 +7,7 @@ import { downloadPhoto, photoUrl, publicPhoto, removePhoto, setPhoto, typedPhoto
 import { type Context, guarded, reread, version } from "./safe.ts";
 import { hash } from "./secrets.ts";
 
-/** A foto nova: um endereço público, o arquivo em base64, ou nada para tirar a atual. */
+/** A foto nova: um endereço num site liberado, o arquivo em base64, ou nada para tirar a atual. */
 export type NewPhoto = { url: string } | { base64: string } | undefined;
 
 async function prepare(ctx: Context, name: string, wanted: NewPhoto) {
@@ -15,7 +15,7 @@ async function prepare(ctx: Context, name: string, wanted: NewPhoto) {
 	const url = photoUrl(person);
 	if (!wanted && !url) throw new UserError(`${nameOf(person)} não tem foto própria. Não há o que tirar.`);
 	const before = url && (await downloadPhoto(url));
-	const photo = !wanted ? undefined : "url" in wanted ? await publicPhoto(wanted.url) : typedPhoto(wanted.base64);
+	const photo = !wanted ? undefined : "url" in wanted ? await publicPhoto(wanted.url, ctx.photoSites) : typedPhoto(wanted.base64);
 	const lost = !!url && !before;
 	return { person, photo, before, lost, operation: ["photo", version(person), photo ? await hash(photo) : "remove", lost] };
 }

@@ -162,6 +162,19 @@ Depois acrescente o endereço novo, com `/callback`, ao mesmo cliente do Google.
 
 Para ver os logs na hora: `npx wrangler tail`.
 
+## Foto por endereço
+
+Pôr foto a partir de um arquivo funciona sem configurar nada. Buscar a foto num endereço da internet vem desligado, porque o endereço pedido pode levar dados dos contatos para fora. Se você quiser ligar para algum site:
+
+1. No `.dev.vars`, acrescente o nome exato do site que entrega a imagem, sem `https://` e sem o caminho. Separe vários por vírgula:
+
+   ```
+   PHOTO_SITES=fotos.example.com
+   ```
+2. Envie com `npx wrangler secret bulk .dev.vars`. Vale na hora. Se a opção não aparecer no aplicativo, desconecte e conecte de novo.
+
+Um nome escrito errado não libera nada, e os subdomínios não entram junto. Liste só site em que você confia: nada de encurtador de endereço, de hospedagem aberta a qualquer um nem de serviço que mostra os pedidos que recebe. Para desligar, deixe `PHOTO_SITES=nenhum` e envie.
+
 ## Atualizar
 
 1. Copie o `id` do KV que está no teu `wrangler.jsonc`.
@@ -189,4 +202,6 @@ Para conferir, pergunte ao Claude "qual versão do conector de contatos está ro
 
 **Da 1.3 para a 1.4:** não há nada para configurar, e quem está conectado continua. Mudou uma coisa: antes, qualquer programa deste computador podia pedir acesso; agora, só o Claude Code e os que estiverem em `ALLOWED_APPS`. Se você usa o Cursor no computador, o Codex ou o Hermes Agent, libere o nome antes de conectar de novo.
 
-**Da 1.4 para a 1.5:** não há segredo, configuração nem permissão nova, e quem está conectado continua. As ferramentas novas podem só aparecer depois de desconectar e conectar de novo no aplicativo. Duas coisas mudaram no que já existia: `create_contact` agora confere se a pessoa já existe, o que pode levar uns dois segundos, e criar um contato passou a entrar no histórico.
+**Da 1.4 para a 1.5:** não há segredo nem permissão nova, nada precisa ser configurado, e quem está conectado continua. As ferramentas novas podem só aparecer depois de desconectar e conectar de novo no aplicativo. Duas coisas mudaram no que já existia: `create_contact` agora confere se a pessoa já existe, o que pode levar uns dois segundos, e criar um contato passou a entrar no histórico.
+
+**Se você voltar da 1.5 para a 1.4:** não use o desfazer em mudança feita na 1.5. A 1.4 não conhece quatro tipos: criação, edição em lote, foto e padrão de cadastro. Ela responde que desfez, não mexe em nada e marca a mudança como desfeita, e aí nem a 1.5 a desfaz mais. Desfaça o que precisar antes de voltar, ou volte para a 1.5 primeiro. Da 1.5 em diante, o conector recusa o tipo que não conhece.

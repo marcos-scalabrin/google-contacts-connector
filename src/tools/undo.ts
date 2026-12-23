@@ -37,6 +37,8 @@ function details(change: Change) {
 			return { label: change.label, added: change.added, removed: change.removed };
 		case "delete_label":
 			return { label: change.label, name: change.name, members: change.members };
+		default:
+			return { note: "Feita por uma versão mais nova do conector, que esta não sabe mostrar nem desfazer." };
 	}
 }
 

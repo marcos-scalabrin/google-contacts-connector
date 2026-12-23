@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { type TestContext, test } from "node:test";
+import { Backups } from "../src/backup.ts";
 import { type FakeGoogle, JPEG, inGroup } from "./fake-google.ts";
-import { setup, values } from "./setup.ts";
+import { SECRET, setup, values } from "./setup.ts";
 
 test("desfaz e refaz uma edição", async () => {
 	const { google, call, refuse } = await setup();
@@ -384,4 +385,13 @@ test("desfazer junção recusa antes de recriar alguém se o contato mudou depoi
 	await call("update_contact", { resource_name: keep, nickname: "Outro" });
 	await refuse("undo_change", { change_id: result.change_id }, /mudou de novo depois/);
 	assert.equal(google.contacts.size, 1);
+});
+
+test("mudança de um tipo que esta versão não conhece: recusa, e não a marca como desfeita", async () => {
+	const { storage, call, refuse } = await setup();
+	const backups = new Backups(storage, SECRET, "conta-1");
+	const { id } = await backups.save("Algo do futuro", { kind: "futuro" } as never);
+	await refuse("undo_change", { change_id: id }, /versão mais nova do conector.*Não alterei nada/);
+	assert.equal((await backups.get(id)).undone, undefined);
+	assert.match((await call("show_change", { change_id: id })).note, /versão mais nova/);
 });

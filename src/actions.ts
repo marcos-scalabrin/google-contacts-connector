@@ -293,23 +293,24 @@ export async function confirmLabelDeletion(ctx: Context, wanted: string, token: 
 
 /* ---------- Padrão de cadastro ---------- */
 
-const ruleOperation = (before: RuleSet | undefined, after: RuleSet | undefined) => ["rules", before ?? null, after ?? null];
+/** A marca muda a cada gravação: um código usado não vale de novo, nem depois de desfazer. */
+const ruleOperation = (stamp: string, after: RuleSet | undefined) => ["rules", stamp, after ?? null];
 
 /** Sem `after`, volta ao exemplo que vem com o conector. */
 export async function previewRules(ctx: Context, after: RuleSet | undefined) {
-	const before = await ctx.rules.load();
-	if (sameRules(before, after)) throw new UserError("O padrão já é este. Não há o que mudar.");
-	return { before, token: await ctx.confirmer.issue(ruleOperation(before, after), Date.now()) };
+	const { rules: before, unreadable, stamp } = await ctx.rules.state();
+	if (!unreadable && sameRules(before, after)) throw new UserError("O padrão já é este. Não há o que mudar.");
+	return { before, unreadable, token: await ctx.confirmer.issue(ruleOperation(stamp, after), Date.now()) };
 }
 
 export async function confirmRules(ctx: Context, after: RuleSet | undefined, token: string) {
 	ctx.confirmer.timeOf(token);
-	await ctx.confirmer.check(token, ruleOperation(await ctx.rules.load(), after), "esta mudança no padrão");
-	return writeRules(ctx, after, after ? "Mudar o padrão de cadastro" : "Tirar o padrão de cadastro");
+	const { rules: before, stamp } = await ctx.rules.state();
+	await ctx.confirmer.check(token, ruleOperation(stamp, after), "esta mudança no padrão");
+	return writeRules(ctx, before, after, after ? "Mudar o padrão de cadastro" : "Tirar o padrão de cadastro");
 }
 
-async function writeRules(ctx: Context, after: RuleSet | undefined, summary: string): Promise<Change> {
-	const before = await ctx.rules.load();
+async function writeRules(ctx: Context, before: RuleSet | undefined, after: RuleSet | undefined, summary: string): Promise<Change> {
 	const { change } = await guarded(ctx, summary, { kind: "rules", before, after }, () => ctx.rules.save(after));
 	return change;
 }
@@ -335,10 +336,11 @@ export async function undo(ctx: Context, id: string, force: boolean): Promise<Un
 			result.redo = await undoPhoto(ctx, change, force);
 			break;
 		case "rules": {
-			if (!sameRules(await ctx.rules.load(), change.after) && !force) {
+			const { rules: now, unreadable } = await ctx.rules.state();
+			if ((unreadable || !sameRules(now, change.after)) && !force) {
 				throw new UserError("O padrão de cadastro mudou de novo depois. Não desfiz nada. Para voltar ao de antes assim mesmo, use force.");
 			}
-			result.redo = (await writeRules(ctx, change.before, `Desfazer: ${change.summary}`)).id;
+			result.redo = (await writeRules(ctx, now, change.before, `Desfazer: ${change.summary}`)).id;
 			break;
 		}
 		case "rename_label": {
@@ -366,6 +368,11 @@ export async function undo(ctx: Context, id: string, force: boolean): Promise<Un
 			break;
 		case "delete":
 			await restoreDeleted(ctx, change, result);
+			break;
+		default:
+			// Quem voltou para uma versão antiga do conector tem cópias que ela não conhece.
+			change satisfies never;
+			throw new UserError("Esta mudança foi feita por uma versão mais nova do conector, que esta não sabe desfazer. Não alterei nada.");
 	}
 
 	await ctx.backups.update({ ...change, undone: true }).catch(() => {
@@ -502,22 +509,25 @@ async function restoreDeleted(ctx: Context, change: Extract<Change, { kind: "del
 	const retry = !!change.restored;
 	const done = [...(change.restored ?? [])];
 	const recreated = [...(change.recreated ?? [])];
-	const keep = change.kind === "merge" ? [change.contact_id] : [];
+	// Podem ser iguais a um apagado, mas não são ele: quem ficou na junção e quem a exclusão não apagou.
+	const others = new Set([...(change.kind === "merge" ? [change.contact_id] : (change.spared ?? [])), ...recreated]);
 	const failed: string[] = [];
 	const refused: string[] = [];
 	if (!retry) await ctx.backups.start({ ...change, restored: [] });
 	const pending = change.deleted.filter(({ person }) => !done.includes(person.resourceName));
-	const alive = await stillThere(ctx, pending);
+	// Todos, e não só os que faltam: quem ainda existe também pode ser igual a um que não voltou.
+	const alive = await stillThere(ctx, change.deleted);
+	for (const { person } of change.deleted) if (alive.has(person.resourceName)) others.add(idOf(person));
 	const google = lookups(ctx, pending.length);
 	for (const saved of pending) {
 		const { person } = saved;
 		try {
 			if (alive.has(person.resourceName)) result.notes.push(`${nameOf(person)} ainda existe, não precisei recriar.`);
 			else {
-				// Quem ficou na junção e quem já voltou no lugar de outro podem ser iguais a este, mas não são ele.
-				const { name, id } = await recreate(ctx, google, saved, retry ? new Set([...keep, ...recreated]) : undefined, result.notes);
+				const { name, id } = await recreate(ctx, google, saved, retry ? others : undefined, result.notes);
 				result.restored.push(name);
 				recreated.push(id);
+				others.add(id);
 			}
 			done.push(person.resourceName);
 		} catch (err) {

@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { JPEG } from "./fake-google.ts";
+import { photoSites } from "../src/photo.ts";
 import { setup } from "./setup.ts";
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2]).toString("base64");
 const URL_OK = "https://fotos.example/ana.png";
+/** Com um site liberado, como quem publica faria em PHOTO_SITES. */
+const online = (sites = "fotos.example") => setup("conta-1", undefined, undefined, undefined, photoSites(sites));
 const file = (data = PNG, init?: ResponseInit) => () => new Response(Buffer.from(data, "base64"), init);
 
 test("troca a foto com prévia, mostra a imagem e volta à antiga", async () => {
-	const { google, call, client, refuse } = await setup();
+	const { google, call, client, refuse } = await online();
 	const name = google.add({ names: [{ givenName: "Ana" }] }, { photo: JPEG });
 	google.sites.set(URL_OK, file());
 	const args = { resource_name: name, action: "set", image_url: URL_OK };
@@ -54,7 +57,6 @@ test("foto mandada em base64; desfazer a primeira foto deixa sem foto", async ()
 	assert.equal(google.contacts.get(name)!.photo, PNG);
 	await call("undo_change", { change_id });
 	assert.equal(google.contacts.get(name)!.photo, undefined);
-	await refuse("preview_contact_photo", { ...args, image_url: URL_OK }, /um dos dois/);
 	await refuse("preview_contact_photo", { ...args, image_base64: Buffer.from("<svg/>").toString("base64") }, /JPEG nem PNG/);
 	await refuse("preview_contact_photo", { ...args, image_base64: "não é base64!" }, /base64/);
 });
@@ -76,14 +78,18 @@ test("não desfaz por cima de uma foto mais nova, e avisa quando a antiga não p
 	await refuse("undo_change", { change_id: done.change_id }, /não pôde ser copiada/);
 });
 
-test("só busca foto em endereço público, sem levar nada da conta", async () => {
-	const { google, call, refuse } = await setup();
+test("só busca foto em site liberado, por https, sem levar nada da conta", async () => {
+	const { google, call, refuse } = await online();
 	const name = google.add({ names: [{ givenName: "Ana" }] });
 	const preview = (image_url: string) => ({ resource_name: name, action: "set", image_url });
 	const asked: string[] = [];
 	const real = globalThis.fetch;
 	globalThis.fetch = ((input: any, init: any) => (asked.push(String(input)), real(input, init))) as typeof fetch;
 	for (const bad of [
+		"https://outro.example/ana.png",
+		"https://www.fotos.example/ana.png",
+		"https://fotos.example.outro.example/ana.png",
+		"https://fotos.example@outro.example/ana.png",
 		"http://fotos.example/a.png",
 		"https://127.0.0.1/a.png",
 		"https://2130706433/a.png",
@@ -100,7 +106,7 @@ test("só busca foto em endereço público, sem levar nada da conta", async () =
 		"file:///etc/passwd",
 		"data:image/png;base64,AAAA",
 		"fotos.example/a.png",
-	]) await refuse("preview_contact_photo", preview(bad), /endereço público/);
+	]) await refuse("preview_contact_photo", preview(bad), /nestes sites: fotos\.example\./);
 	assert.deepEqual(asked.filter((a) => !a.includes("googleapis.com")), [], "nenhum chegou a ser buscado");
 
 	let headers: Headers | undefined;
@@ -113,7 +119,7 @@ test("só busca foto em endereço público, sem levar nada da conta", async () =
 });
 
 test("redirecionamento é conferido, e tamanho, tipo e erro do site param a busca", async () => {
-	const { google, call, refuse } = await setup();
+	const { google, call, refuse } = await online();
 	const name = google.add({ names: [{ givenName: "Ana" }] });
 	const at = (path: string) => ({ resource_name: name, action: "set", image_url: `https://fotos.example/${path}` });
 	const go = (path: string, to: string) => google.sites.set(`https://fotos.example/${path}`, () => new Response(null, { status: 302, headers: { Location: to } }));
@@ -122,7 +128,9 @@ test("redirecionamento é conferido, e tamanho, tipo e erro do site param a busc
 	assert.ok((await call("preview_contact_photo", at("bom"))).confirm_token);
 	go("interno", "https://169.254.169.254/latest");
 	go("inseguro", "http://fotos.example/ana.png");
-	for (const path of ["interno", "inseguro"]) await refuse("preview_contact_photo", at(path), /endereço público/);
+	go("outro", "https://outro.example/ana.png");
+	google.sites.set("https://outro.example/ana.png", () => assert.fail("saiu da lista"));
+	for (const path of ["interno", "inseguro", "outro"]) await refuse("preview_contact_photo", at(path), /nestes sites/);
 	go("volta", "/volta");
 	await refuse("preview_contact_photo", at("volta"), /redireciona vezes demais/);
 
@@ -137,4 +145,31 @@ test("redirecionamento é conferido, e tamanho, tipo e erro do site param a busc
 	await refuse("preview_contact_photo", at("pagina"), /JPEG nem PNG/);
 	google.sites.set("https://fotos.example/negado", () => new Response("", { status: 403 }));
 	await refuse("preview_contact_photo", at("negado"), /resposta 403/);
+});
+
+test("sem PHOTO_SITES, a ferramenta não oferece endereço, recusa um, e a foto em arquivo continua", async () => {
+	const { google, client } = await setup();
+	const name = google.add({ names: [{ givenName: "Ana" }] });
+	const photoTools = async (c: typeof client) => (await c.listTools()).tools.filter((t) => t.name.includes("photo"));
+	for (const tool of await photoTools(client)) {
+		assert.deepEqual(Object.keys(tool.inputSchema.properties!).filter((k) => k.includes("url")), []);
+		assert.doesNotMatch(tool.description!, /image_url|site/);
+		assert.equal(tool.annotations!.openWorldHint, false);
+	}
+	google.sites.set(URL_OK, () => assert.fail("buscou"));
+	const asked = await client.callTool({ name: "preview_contact_photo", arguments: { resource_name: name, action: "set", image_url: URL_OK } }).catch(() => ({ isError: true }));
+	assert.equal(asked.isError, true);
+
+	for (const tool of await photoTools((await online()).client)) {
+		assert.match(JSON.stringify(tool.inputSchema.properties!.image_url), /fotos\.example/);
+		assert.equal(tool.annotations!.openWorldHint, true);
+	}
+	const { refuse } = await online();
+	await refuse("preview_contact_photo", { resource_name: name, action: "set", image_url: URL_OK, image_base64: PNG }, /uma imagem só/);
+});
+
+test("PHOTO_SITES: vazio não libera nada, e o que não é nome de site público também não", () => {
+	assert.deepEqual([photoSites(), photoSites(" , ")], [[], []]);
+	assert.deepEqual(photoSites("Fotos.Example, cdn.fotos.example;fotos.example"), ["fotos.example", "cdn.fotos.example"]);
+	assert.deepEqual(photoSites("*, *.example, https://fotos.example, fotos.example/a, 127.0.0.1, 0x7f.1, localhost, servidor, nas.local, x.internal"), []);
 });

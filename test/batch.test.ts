@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type FakeGoogle, JPEG, inGroup } from "./fake-google.ts";
+import { type FakeGoogle, JPEG, Refusal, inGroup } from "./fake-google.ts";
 import { setup, values } from "./setup.ts";
 
 const person = (n: number) => ({
@@ -210,6 +210,33 @@ test("apaga um lote só com a prévia daquela lista, e devolve todos", async () 
 		assert.equal(photo, JPEG);
 		assert.equal(fields.names![0]!.honorificSuffix, "Acme, Gerente");
 		assert.equal(fields.memberships!.length, 2);
+	}
+});
+
+test("contatos idênticos no lote: quem a exclusão não apagou não passa por quem voltou", async () => {
+	const { google, call, refuse } = await setup();
+	const twin = () => google.add({ names: [{ givenName: "Ana" }], memberships: [inGroup("contactGroups/myContacts")] });
+	const group = google.addGroup("Clientes");
+	for (const failure of [400, 403, 503]) {
+		// 400 recusa um só, 403 para o lote, 503 deixa a dúvida. Nos três, o do meio continua lá.
+		google.contacts.clear();
+		const first = twin();
+		const middle = twin();
+		google.contacts.get(first)!.fields.memberships!.push(inGroup(group));
+		const { confirm_token } = await call("preview_delete_contacts", { resource_names: [first, middle] });
+		google.before = ({ method, path }) => {
+			if (method === "DELETE" && path.startsWith(middle)) throw new Refusal(failure, "X", "não");
+		};
+		const { change_id } = await call("delete_contacts", { resource_names: [first, middle], confirm_token });
+		// O desfazer cai antes de criar, e é repetido.
+		google.before = ({ path }) => {
+			if (path.includes("createContact")) throw new TypeError("fetch failed");
+		};
+		await refuse("undo_change", { change_id }, /Voltaram 0 de/);
+		google.before = () => {};
+		await call("undo_change", { change_id });
+		assert.equal(google.contacts.size, 2, `falha ${failure}`);
+		assert.equal([...google.contacts.values()].filter((c) => c.fields.memberships!.length === 2).length, 1, "o marcador voltou");
 	}
 });
 

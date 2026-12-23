@@ -8,4 +8,6 @@ interface Env {
 	ALLOWED_EMAILS: string;
 	/** aplicativos liberados além do Claude, separados por vírgula. Opcional */
 	ALLOWED_APPS?: string;
+	/** sites de onde o conector pode baixar foto, separados por vírgula. Opcional: sem ela, foto só em arquivo */
+	PHOTO_SITES?: string;
 }

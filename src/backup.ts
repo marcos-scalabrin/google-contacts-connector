@@ -43,6 +43,8 @@ export type Operation =
 	| {
 			kind: "delete";
 			deleted: Saved[];
+			/** id de quem estava no pedido e não foi apagado. Pode ser igual a um dos apagados, mas não é ele */
+			spared?: string[];
 			/** quem já voltou numa tentativa anterior de desfazer. Se existe, houve tentativa */
 			restored?: string[];
 			/** id dos contatos que o desfazer criou no lugar deles */

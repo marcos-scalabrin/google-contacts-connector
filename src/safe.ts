@@ -18,6 +18,8 @@ export type Context = {
 	backups: Backups;
 	confirmer: Confirmer;
 	rules: Rules;
+	/** sites de onde quem publicou deixa baixar foto. Vazio: nenhum */
+	photoSites: string[];
 };
 
 export const fieldsOf = (fields: Fields) => Object.keys(fields) as Field[];

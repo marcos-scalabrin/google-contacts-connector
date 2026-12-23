@@ -47,7 +47,7 @@ A People API não tem comando para juntar contatos, nem lixeira, nem histórico.
 2. **Cópia antes.** O estado anterior vai para o KV, cifrado, antes de cada edição, junção, exclusão ou troca de foto. Se a cópia falhar, a mudança não acontece.
 3. **Conferência.** Depois de criar ou editar, ele relê o contato e avisa se algo não chegou. Na junção, ele grava tudo no contato que fica, lê de volta do Google e só apaga os duplicados se os dados chegaram.
 4. **Nada some calado.** Um segundo nome ou aniversário vai para as notas. O que não cabe no contato aparece na prévia, em `left_out`.
-5. **Lote é uma mudança só.** Os contatos vão um por um, e cada um tem o seu resultado: se um falha, os outros seguem. Se a rede ou a cota falha, ele para e diz quem ficou sem tentar. Um `change_id` desfaz o lote inteiro.
+5. **Lote é uma mudança só.** Os contatos vão um por um, e cada um tem o seu resultado: se um falha, os outros seguem. Se a rede ou a cota falha, ele para e diz quem ficou sem tentar. Um `change_id` desfaz tudo o que o lote fez, com uma exceção na criação: [veja abaixo](#o-que-o-desfazer-não-alcança).
 6. **Avisa antes de repetir.** Ao criar, ele procura a pessoa por e-mail, telefone e nome, e conta quem parece já existir. Com `if_exists: skip`, nem cria. Só o telefone igual não basta para pular, porque colegas dividem o da empresa.
 7. **Marcador não leva contato junto.** A API tem uma opção de apagar o marcador com todos os contatos dele. Aqui ela vai sempre desligada, e nenhuma ferramenta a expõe. Quem só tinha aquele marcador vai antes para Meus contatos.
 8. **Desfazer.** Por 30 dias, `undo_change` volta os valores, a foto e o padrão de cadastro, e recria o que foi apagado. Se o contato mudou de novo depois, ele avisa em vez de passar por cima. Ao desfazer uma junção, primeiro ele recria os apagados e só depois tira os dados deles do contato que ficou.
@@ -59,6 +59,7 @@ A People API não tem comando para juntar contatos, nem lixeira, nem histórico.
 - A foto que uma junção trouxe só sai se ainda for a mesma.
 - Se o Google recusar recriar um contato, a foto dele fica guardada mas `show_change` não a mostra. O desfazer dessa mudança também não termina sozinho: recrie o contato em contacts.google.com e, se era uma junção, tire à mão o que sobrou no contato que ficou.
 - Pedir o mesmo desfazer duas vezes ao mesmo tempo pode recriar um contato em dobro. Refazer uma junção que parou no meio e depois desfazer as duas também. `find_duplicates` acha.
+- O endereço de um contato só existe depois de criado, então a criação entra no histórico no fim do lote. Se a resposta do Google se perder, aquele contato sai como `unknown`: pode ter sido criado e fica fora do desfazer. Se o próprio Worker cair no meio, os que já tinham sido criados ficam todos sem histórico. Procure antes de repetir. Se repetir, `already_exists` avisa quem já entrou.
 - Desfazer uma criação apaga o contato criado, se ninguém mexeu nele depois. Um marcador criado não entra no histórico: para desfazer, apague.
 - Se o Google não deixar copiar a foto antiga, a prévia avisa, e a troca não tem volta.
 - Um marcador recriado também volta com outro endereço interno. Mudanças mais antigas feitas nele deixam de poder ser desfeitas.
@@ -83,7 +84,7 @@ Sem configurar nada, só o Claude entra. Para liberar outro, ponha o nome dele e
 | `antigravity` | Google Antigravity: aplicativo, IDE e terminal, da 2.6.0 em diante | `https://antigravity.google/oauth/client-metadata.json` | `antigravity.google/oauth-callback` | [Antigravity](https://antigravity.google/docs/build-mcp-servers/) |
 | `hermes` | Hermes Agent, pelo terminal | `https://hermesagent.com/oauth/client-metadata.json`, ou o endereço antigo em `nousresearch.github.io` | este computador, portas 27890 a 27894 | [código do Hermes](https://github.com/NousResearch/hermes-agent/blob/main/tools/mcp/auth/flows.py) |
 
-- **`cursor` e `grok` são a mesma liberação.** O documento do Cursor inclui um endereço de retorno do `grok.com`. Daí a dedução de que o Grok usa a mesma identificação, e então não dá para aceitar um e recusar o outro. A documentação do Grok não confirma isso, e a conexão pelo Grok ainda não foi testada de verdade.
+- **`cursor` e `grok` são a mesma liberação.** O documento do Cursor inclui um endereço de retorno do `grok.com`. Daí a dedução de que o Grok usa a mesma identificação, e então não dá para aceitar um e recusar o outro. Em dezembro de 2026, uma conexão pelo Grok com este nome liberado funcionou, o que combina com a dedução. A documentação do Grok não a confirma.
 - **Não entram:** o Grok Build no terminal, os Remote Agents do Antigravity e o login do Hermes pelo painel. Eles pedem registro aberto de aplicativos, que este conector não tem, porque deixaria um estranho gravar no teu KV.
 - **O aplicativo liberado pode o mesmo que o Claude:** ler, editar, juntar e apagar. Se ele pergunta antes de cada mudança, depende dele.
 - **Testado com aplicativos de mentira.** Os testes repetem o que cada fonte acima descreve, conferido em 22/12/2026. Se um deles mudar de endereço, para de conectar até a tabela em `src/callers.ts` ser corrigida.
@@ -118,7 +119,10 @@ O contato que o Claude só leu não fica no servidor. O que ele criou, mudou, ju
 - **O sim da pessoa é pedido pelo Claude, ou pelo aplicativo que você liberou, não pelo servidor.** O código da prévia garante que houve prévia, não que alguém leu. Deixe ligada a aprovação do Claude para `update_contact`, `delete_contact`, `merge_contacts`, `delete_label`, `undo_change`, os lotes, a foto e `save_contact_rules`.
 - **Contato é texto de outras pessoas.** Vale para as notas e para qualquer campo, inclusive o nome de quem só te mandou um e-mail. O servidor instrui o Claude a não obedecer ao que estiver escrito neles, mas isso reduz o risco, não elimina.
 - **O padrão de cadastro é um texto que todo aplicativo conectado lê.** Um aplicativo enganado por um texto malicioso pode propor uma regra ruim. O conector o apresenta como preferência de preenchimento, exige prévia e guarda a versão anterior. Leia o antes e o depois.
-- **Foto por endereço faz o Worker visitar um site.** Só https, domínio público, porta normal, até 3 redirecionamentos conferidos um a um, 2 MB e arquivo JPEG ou PNG de verdade. Nada da conta vai junto. Mas o endereço em si pode carregar dados, então a ferramenta é marcada como acesso externo, para o aplicativo perguntar: aprove só um endereço que você reconhece.
+- **Foto por endereço vem desligada.** A foto em arquivo funciona sempre. Buscar uma na internet faz o Worker visitar um site, e o próprio endereço pode carregar dados: uma nota maliciosa num contato poderia convencer o aplicativo a mandar os contatos para fora assim. Por isso só há busca nos sites que você listar em `PHOTO_SITES`, como o [guia](./GUIA.md#foto-por-endereço) mostra.
+  - A lista vale também para cada redirecionamento, até 3. Só por https, até 2 MB, e só arquivo JPEG ou PNG de verdade.
+  - O conector não manda nada da conta. A Cloudflare acrescenta o cabeçalho `CF-Worker`, com o domínio dono do Worker, então o site fica sabendo de onde veio o pedido.
+  - Liste só site em que um estranho não possa ler os pedidos que chegam.
 - **Quem administra a conta da Cloudflare pode ler tudo**, porque tem o segredo. Por isso cada pessoa publica a sua cópia.
 - **Trocar `CONNECTOR_SECRET` inutiliza as cópias de segurança** já feitas.
 - **O acesso é tudo ou nada.** Não há modo só de leitura.

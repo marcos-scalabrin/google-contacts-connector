@@ -7,3 +7,5 @@ CONNECTOR_SECRET=
 ALLOWED_EMAILS=voce@example.com
 # Aplicativos liberados além do Claude. Sem esta linha, só o Claude entra. Veja Outros aplicativos no GUIA.md
 # ALLOWED_APPS=cursor, chatgpt
+# Sites de onde o conector pode baixar foto. Sem esta linha, foto só em arquivo. Veja Foto por endereço no GUIA.md
+# PHOTO_SITES=fotos.example.com

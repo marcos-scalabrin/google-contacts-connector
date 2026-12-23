@@ -11,7 +11,7 @@ import { fold } from "./compare.ts";
 import { items } from "./contact.ts";
 import { UserError } from "./errors.ts";
 import type { Item, Person } from "./people-api.ts";
-import { encode, keyFor, pseudonym, seal, unseal } from "./secrets.ts";
+import { encode, hash, keyFor, pseudonym, seal, unseal } from "./secrets.ts";
 
 export const MAX_RULES = 8000;
 
@@ -51,21 +51,28 @@ export class Rules {
 
 	/** O padrão da pessoa, ou undefined se ela ainda não escreveu um. */
 	async load(): Promise<RuleSet | undefined> {
+		const { rules, unreadable } = await this.state();
+		if (unreadable) throw new UserError("Não consegui abrir o padrão de cadastro: o que está guardado se estragou. Faça a prévia com o texto de novo e grave por cima.");
+		return rules;
+	}
+
+	/** O mesmo, sem falhar se o guardado não abre, e com uma marca que muda a cada gravação. */
+	async state(): Promise<{ rules?: RuleSet; unreadable: boolean; stamp: string }> {
 		const { key, name } = await this.#ready;
 		const sealed = await this.#storage.get(name);
-		if (!sealed) return undefined;
+		if (!sealed) return { unreadable: false, stamp: "" };
+		const stamp = await hash(sealed);
 		try {
-			return JSON.parse(await unseal(key, name, sealed));
+			return { rules: JSON.parse(await unseal(key, name, sealed)) ?? undefined, unreadable: false, stamp };
 		} catch {
-			throw new UserError("Não consegui abrir o padrão de cadastro. O segredo CONNECTOR_SECRET foi trocado? Para começar de novo, grave o padrão outra vez.");
+			return { unreadable: true, stamp };
 		}
 	}
 
-	/** Sem prazo: fica até a pessoa mudar. undefined volta ao exemplo. */
+	/** Sem prazo: fica até a pessoa mudar. undefined volta ao exemplo, e grava um vazio para a marca mudar também. */
 	async save(rules: RuleSet | undefined): Promise<void> {
 		const { key, name } = await this.#ready;
-		if (!rules) await this.#storage.delete(name);
-		else await this.#storage.put(name, await seal(key, name, encode(JSON.stringify(rules))));
+		await this.#storage.put(name, await seal(key, name, encode(JSON.stringify(rules ?? null))));
 	}
 }
 

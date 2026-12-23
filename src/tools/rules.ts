@@ -43,8 +43,8 @@ export const registerRules: Register = (server, ctx) => {
 		(args) =>
 			reply(ctx, async () => {
 				const after = wanted(args);
-				const { before, token } = await previewRules(ctx, after);
-				return { before: show(before), after: show(after), undo: `Dá para voltar ao anterior por ${KEEP_DAYS} dias.`, confirm_token: token };
+				const { before, unreadable, token } = await previewRules(ctx, after);
+				return { before: unreadable ? "não abre: o que está guardado se estragou" : show(before), after: show(after), undo: unreadable ? "Desfazer volta ao exemplo, porque o anterior não abre." : `Dá para voltar ao anterior por ${KEEP_DAYS} dias.`, confirm_token: token };
 			}),
 	);
 

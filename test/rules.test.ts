@@ -103,6 +103,29 @@ test("um telefone antigo marcado como old fica no contato e não gera aviso", as
 	assert.equal(warnings, undefined);
 });
 
+test("um código de padrão já usado não vale de novo, nem depois de desfazer", async () => {
+	const { call, refuse } = await setup();
+	const args = { text: TEXT };
+	const { confirm_token } = await call("preview_contact_rules", args);
+	const { change_id } = await call("save_contact_rules", { ...args, confirm_token });
+	await call("undo_change", { change_id });
+	assert.match((await call("get_contact_rules")).rules.source, /exemplo/);
+	await refuse("save_contact_rules", { ...args, confirm_token }, /não vale/);
+});
+
+test("padrão estragado no KV tem saída: a prévia avisa e dá para gravar por cima", async () => {
+	const t = await setup();
+	await save(t, { text: TEXT });
+	const [key] = [...t.storage.data.keys()].filter((k) => k.startsWith("rules:"));
+	for (const args of [{ text: "- Novo." }, {}]) {
+		t.storage.data.set(key!, { value: "AAAA.AAAA" });
+		await t.refuse("get_contact_rules", {}, /grave por cima/);
+		assert.match((await t.call("preview_contact_rules", args)).before, /não abre/);
+		await save(t, args);
+		assert.equal((await t.call("get_contact_rules")).rules.source, args.text ? "da pessoa" : "exemplo que vem com o conector");
+	}
+});
+
 test("padrão ilegível não impede gravar: só avisa", async () => {
 	const t = await setup();
 	await save(t, { text: TEXT, checks: ["linkedin_url"] });

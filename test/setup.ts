@@ -37,6 +37,7 @@ export async function setup(
 	storage = new MemoryStorage(),
 	google = new FakeGoogle(),
 	connectedWith: string | undefined = VERSION,
+	photoSites: string[] = [],
 ) {
 	globalThis.fetch = google.fetch as typeof fetch;
 	const session: Session = {
@@ -57,6 +58,7 @@ export async function setup(
 			backups: new Backups(storage, SECRET, account),
 			confirmer: new Confirmer(SECRET, account),
 			rules: new Rules(storage, SECRET, account),
+			photoSites,
 		}),
 	);
 	const client = new Client({ name: "teste", version: "1" });

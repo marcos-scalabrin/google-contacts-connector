@@ -37,6 +37,7 @@ const start = (allowed: string, secret = SECRET, script = readFileSync("dist/ind
 			CONNECTOR_SECRET: secret,
 			ALLOWED_EMAILS: allowed,
 			...(apps === undefined ? {} : { ALLOWED_APPS: apps }),
+			PHOTO_SITES: "fotos.example",
 		},
 		outboundService: async (request: any) => {
 			const document = documents.get(request.url);
